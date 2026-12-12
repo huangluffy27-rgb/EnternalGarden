@@ -134,7 +134,7 @@ GET  /status   ?owner=0x...  → { state: ESCROWED | DELIVERABLE | CLAIMED }
 
 - `packages/capsule`：新增 `encryptForRecipient`、`deriveRecipientKeyPair`；原焚毁函数不动；
 - `packages/hardhat/contracts/EternalGarden.sol`：新增 `setVault` 与事件；
-- 新增 `vault/` 服务；
+- 新增 `packages/vault` 服务；
 - `packages/nextjs`：`/plant` 加托管开关与接收人输入，新增 `/claim`，`/garden/[address]` 显示托管状态。
 
 ## 12. 未决问题
@@ -150,3 +150,40 @@ GET  /status   ?owner=0x...  → { state: ESCROWED | DELIVERABLE | CLAIMED }
 - 不做自动邮件/短信通知（通知靠接收人主动查询）；
 - 不做容错分片、不做 M-of-N 门限；
 - 不改动焚毁模式的默认行为。
+
+## 14. 实现进度（2026-12-12）
+
+### 已完成
+
+| 模块 | 文件 | 内容 |
+|---|---|---|
+| 本地加密 | `packages/capsule/src/escrow.ts` | secp256k1 ECIES 封装内容密钥，`wrappedKey` 94 字节；签名派生接收人密钥对；`recipientHash` / `keyHash` / `vaultCommitment` |
+| 胶囊接口 | `packages/capsule/src/index.ts` | `encryptCapsuleForRecipient`、`decryptCapsule`、`decryptEscrowedCapsule`；原焚毁接口未改 |
+| 合约 | `packages/hardhat/contracts/EternalGarden.sol` | `setVault`、`vaultOf`、`VaultRegistered`、`isRevealable`；新一轮 `plant` 清空旧托管 |
+| 托管库 | `packages/vault/src/server.mjs` | `/register`、`/pubkey`、`/escrow`、`/status`、`/claim`；只写存储；领取前实时读链 |
+| 前端 | `packages/nextjs/app/plant/page.tsx` | 托管开关、接收人地址、上传托管库、`setVault` |
+| 前端 | `packages/nextjs/app/claim/page.tsx` | 登记公钥、按主人地址领取、本地解密与哈希校验 |
+| 前端 | `packages/nextjs/app/garden/[address]/page.tsx` | 显示托管状态与领取入口 |
+
+### 关键修正
+
+- 原设计用 `canSeal` 判断可否领取，但花园封存后 `canSeal` 返回 false，会导致永远领不到；因此合约新增 `isRevealable`（已封存或已过期即为 true），托管库改为读该视图。
+- 托管库不信任缓存的 `state`，每次 `/claim` 都实时 `eth_call isRevealable`；链不可达时返回 503 而不是放行。
+
+### 验证结果
+
+| 检查 | 结果 |
+|---|---|
+| `yarn workspace @eternal-garden/capsule test` | 13/13 通过（含信封往返、错误接收人、篡改检测、签名派生稳定性） |
+| `yarn workspace @se-2/hardhat test` | 22/22 通过 |
+| `yarn hardhat:check-types` | 通过 |
+| `yarn next:check-types` | 通过 |
+| `yarn next:lint` / `hardhat:lint` | 0 error，0 warning |
+
+### 尚未完成
+
+- 合约 ABI 已变（新增 `setVault` / `vaultOf` / `isRevealable`），**必须重新部署**并重新生成 `deployedContracts.ts`；当前前端 ABI 为手写补齐，指向旧地址会在运行时报错。
+- 未做 Testnet 端到端联调（种花 → 上传托管 → 到期封存 → 领取解密）。
+- 未接入 WORM 存储，演示版使用本地目录；生产需换 S3 Object Lock 或 Arweave。
+- 未接入邮件/推送通知，接收人需主动打开 `/claim` 查询。
+

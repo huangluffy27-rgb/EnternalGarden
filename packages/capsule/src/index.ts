@@ -1,5 +1,8 @@
 import { keccak_256 } from "@noble/hashes/sha3.js";
 
+import { toBuffer } from "./bytes.js";
+import { keyHashOf, recipientHashOf, unwrapContentKey, vaultCommitmentOf, wrapContentKey } from "./escrow.js";
+
 const MAGIC = new Uint8Array([0x45, 0x47, 0x43, 0x31]); // EGC1
 const VERSION = 1;
 const IV_LENGTH = 12;
@@ -56,6 +59,74 @@ export async function encryptCapsule(plaintext: Uint8Array): Promise<EncryptedCa
 
 export async function encryptTextCapsule(text: string): Promise<EncryptedCapsule> {
   return encryptCapsule(new TextEncoder().encode(text));
+}
+
+export interface EscrowedCapsule extends EncryptedCapsule {
+  wrappedKey: Uint8Array;
+  keyHash: CipherHash;
+  vaultCommitment: CipherHash;
+  recipientHash: CipherHash;
+}
+
+/**
+ * Encrypts a capsule whose content key is wrapped for a designated recipient.
+ * The content key is exported only for wrapping and is never persisted.
+ */
+export async function encryptCapsuleForRecipient(
+  plaintext: Uint8Array,
+  recipient: { address: string; publicKey: Uint8Array | string },
+): Promise<EscrowedCapsule> {
+  if (plaintext.byteLength === 0) {
+    throw new CapsuleError("Plaintext must not be empty");
+  }
+  if (plaintext.byteLength > MAX_PLAINTEXT_BYTES) {
+    throw new CapsuleError(`Plaintext exceeds ${MAX_PLAINTEXT_BYTES} bytes`);
+  }
+
+  const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt"]);
+  const encrypted = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: AAD, tagLength: 128 },
+    key,
+    Uint8Array.from(plaintext),
+  );
+
+  const capsule = encodeCapsule(iv, new Uint8Array(encrypted));
+  const contentKey = new Uint8Array(await crypto.subtle.exportKey("raw", key));
+  const wrappedKey = await wrapContentKey(contentKey, recipient.publicKey);
+
+  return {
+    capsule,
+    cipherHash: hashCapsule(capsule),
+    wrappedKey,
+    keyHash: keyHashOf(contentKey),
+    vaultCommitment: vaultCommitmentOf(capsule, wrappedKey),
+    recipientHash: recipientHashOf(recipient.address),
+  };
+}
+
+export async function decryptCapsule(capsule: Uint8Array, contentKey: Uint8Array): Promise<Uint8Array> {
+  const parsed = parseCapsule(capsule);
+  const key = await crypto.subtle.importKey("raw", toBuffer(contentKey), { name: "AES-GCM" }, false, ["decrypt"]);
+  try {
+    const decrypted = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: toBuffer(parsed.iv), additionalData: AAD, tagLength: 128 },
+      key,
+      toBuffer(parsed.ciphertext),
+    );
+    return new Uint8Array(decrypted);
+  } catch {
+    throw new CapsuleError("Capsule cannot be decrypted with this key");
+  }
+}
+
+export async function decryptEscrowedCapsule(
+  capsule: Uint8Array,
+  wrappedKey: Uint8Array,
+  recipientSecretKey: Uint8Array,
+): Promise<Uint8Array> {
+  const contentKey = await unwrapContentKey(wrappedKey, recipientSecretKey);
+  return decryptCapsule(capsule, contentKey);
 }
 
 export function parseCapsule(capsule: Uint8Array): ParsedCapsule {
@@ -131,3 +202,16 @@ function bytesToHex(bytes: Uint8Array): string {
   for (const byte of bytes) hex += byte.toString(16).padStart(2, "0");
   return hex;
 }
+
+export {
+  EscrowError,
+  createRecipientKeyPair,
+  deriveRecipientKeyPair,
+  keyHashOf,
+  recipientHashOf,
+  unwrapContentKey,
+  validateRecipientPublicKey,
+  vaultCommitmentOf,
+  wrapContentKey,
+} from "./escrow.js";
+export type { RecipientKeyPair } from "./escrow.js";

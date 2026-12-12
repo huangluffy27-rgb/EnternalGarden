@@ -27,6 +27,11 @@ const deployedContracts = {
         },
         {
           inputs: [],
+          name: "EmptyVaultCommitment",
+          type: "error",
+        },
+        {
+          inputs: [],
           name: "GardenAlreadyExists",
           type: "error",
         },
@@ -146,6 +151,31 @@ const deployedContracts = {
             },
           ],
           name: "Heartbeat",
+          type: "event",
+        },
+        {
+          anonymous: false,
+          inputs: [
+            {
+              indexed: true,
+              internalType: "address",
+              name: "owner",
+              type: "address",
+            },
+            {
+              indexed: false,
+              internalType: "bytes32",
+              name: "vaultCommitment",
+              type: "bytes32",
+            },
+            {
+              indexed: false,
+              internalType: "bytes32",
+              name: "recipientHash",
+              type: "bytes32",
+            },
+          ],
+          name: "VaultRegistered",
           type: "event",
         },
         {
@@ -291,6 +321,65 @@ const deployedContracts = {
           name: "sealEternally",
           outputs: [],
           stateMutability: "nonpayable",
+          type: "function",
+        },
+        {
+          inputs: [
+            {
+              internalType: "bytes32",
+              name: "vaultCommitment",
+              type: "bytes32",
+            },
+            {
+              internalType: "bytes32",
+              name: "recipientHash",
+              type: "bytes32",
+            },
+            {
+              internalType: "bytes32",
+              name: "keyHash",
+              type: "bytes32",
+            },
+          ],
+          name: "setVault",
+          outputs: [],
+          stateMutability: "nonpayable",
+          type: "function",
+        },
+        {
+          inputs: [
+            {
+              internalType: "address",
+              name: "owner",
+              type: "address",
+            },
+          ],
+          name: "vaultOf",
+          outputs: [
+            {
+              components: [
+                {
+                  internalType: "bytes32",
+                  name: "vaultCommitment",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "recipientHash",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "keyHash",
+                  type: "bytes32",
+                },
+              ],
+              internalType: "struct EternalGarden.Vault",
+              name: "",
+              type: "tuple",
+            },
+          ],
+          stateMutability: "view",
           type: "function",
         },
       ],

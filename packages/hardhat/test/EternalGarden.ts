@@ -263,4 +263,109 @@ describe("EternalGarden", function () {
       expect(await eternalGarden.canSeal(owner.address)).to.equal(true);
     });
   });
+
+  describe("isRevealable view", function () {
+    it("stays true after the garden is sealed", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner, witness] = await ethers.getSigners();
+
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      expect(await eternalGarden.isRevealable(owner.address)).to.equal(false);
+
+      const deadline = await eternalGarden.deadlineOf(owner.address);
+      await networkHelpers.time.increaseTo(Number(deadline) + 1);
+      expect(await eternalGarden.isRevealable(owner.address)).to.equal(true);
+      expect(await eternalGarden.canSeal(owner.address)).to.equal(true);
+
+      await eternalGarden.connect(witness).sealEternally(owner.address);
+      expect(await eternalGarden.canSeal(owner.address)).to.equal(false);
+      expect(await eternalGarden.isRevealable(owner.address)).to.equal(true);
+    });
+  });
+
+  describe("setVault", function () {
+    const VAULT_COMMITMENT = id("vault-commitment");
+    const RECIPIENT_HASH = id("recipient-hash");
+    const KEY_HASH = id("key-hash");
+    const NEXT_COMMITMENT = id("next-vault-commitment");
+
+    it("registers escrow metadata for the caller's garden", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner] = await ethers.getSigners();
+
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await expect(eternalGarden.connect(owner).setVault(VAULT_COMMITMENT, RECIPIENT_HASH, KEY_HASH))
+        .to.emit(eternalGarden, "VaultRegistered")
+        .withArgs(owner.address, VAULT_COMMITMENT, RECIPIENT_HASH);
+
+      const vault = await eternalGarden.vaultOf(owner.address);
+      expect(vault.vaultCommitment).to.equal(VAULT_COMMITMENT);
+      expect(vault.recipientHash).to.equal(RECIPIENT_HASH);
+      expect(vault.keyHash).to.equal(KEY_HASH);
+    });
+
+    it("rejects an empty commitment", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner] = await ethers.getSigners();
+
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await expect(
+        eternalGarden
+          .connect(owner)
+          .setVault("0x0000000000000000000000000000000000000000000000000000000000000000", RECIPIENT_HASH, KEY_HASH),
+      ).to.be.revertedWithCustomError(eternalGarden, "EmptyVaultCommitment");
+    });
+
+    it("requires a growing garden", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner] = await ethers.getSigners();
+
+      await expect(
+        eternalGarden.connect(owner).setVault(VAULT_COMMITMENT, RECIPIENT_HASH, KEY_HASH),
+      ).to.be.revertedWithCustomError(eternalGarden, "GardenNotGrowing");
+    });
+
+    it("allows replacing the recipient before the garden is sealed", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner] = await ethers.getSigners();
+
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).setVault(VAULT_COMMITMENT, RECIPIENT_HASH, KEY_HASH);
+      await eternalGarden.connect(owner).setVault(NEXT_COMMITMENT, RECIPIENT_HASH, KEY_HASH);
+
+      expect((await eternalGarden.vaultOf(owner.address)).vaultCommitment).to.equal(NEXT_COMMITMENT);
+    });
+
+    it("freezes once the garden is ETERNAL", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner, witness] = await ethers.getSigners();
+
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      const deadline = await eternalGarden.deadlineOf(owner.address);
+      await networkHelpers.time.increaseTo(Number(deadline) + 1);
+      await eternalGarden.connect(witness).sealEternally(owner.address);
+
+      await expect(
+        eternalGarden.connect(owner).setVault(VAULT_COMMITMENT, RECIPIENT_HASH, KEY_HASH),
+      ).to.be.revertedWithCustomError(eternalGarden, "GardenNotGrowing");
+    });
+
+    it("clears the previous escrow when a new cycle starts", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner, witness] = await ethers.getSigners();
+
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).setVault(VAULT_COMMITMENT, RECIPIENT_HASH, KEY_HASH);
+
+      const deadline = await eternalGarden.deadlineOf(owner.address);
+      await networkHelpers.time.increaseTo(Number(deadline) + 1);
+      await eternalGarden.connect(witness).sealEternally(owner.address);
+      await eternalGarden.connect(owner).plant(id("next-capsule"), META_HASH);
+
+      const vault = await eternalGarden.vaultOf(owner.address);
+      expect(vault.vaultCommitment).to.equal(`0x${"00".repeat(32)}`);
+      expect(vault.recipientHash).to.equal(`0x${"00".repeat(32)}`);
+      expect(vault.keyHash).to.equal(`0x${"00".repeat(32)}`);
+    });
+  });
 });

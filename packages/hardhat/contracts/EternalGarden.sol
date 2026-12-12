@@ -21,9 +21,16 @@ contract EternalGarden {
         GardenState state;
     }
 
+    struct Vault {
+        bytes32 vaultCommitment;
+        bytes32 recipientHash;
+        bytes32 keyHash;
+    }
+
     error InvalidInactivityWindow();
     error InvalidOwner();
     error EmptyCipherHash();
+    error EmptyVaultCommitment();
     error GardenAlreadyExists();
     error GardenNotGrowing();
     error GardenExpired(uint256 deadline);
@@ -32,10 +39,12 @@ contract EternalGarden {
     event GardenPlanted(address indexed owner, bytes32 indexed cipherHash, bytes32 publicMetaHash, uint64 plantedAt);
     event Heartbeat(address indexed owner, uint32 count, uint64 timestamp);
     event GardenEternallySealed(address indexed owner, address indexed witness, uint64 sealedAt);
+    event VaultRegistered(address indexed owner, bytes32 vaultCommitment, bytes32 recipientHash);
 
     uint64 public immutable inactivityWindow;
 
     mapping(address owner => Garden garden) private gardens;
+    mapping(address owner => Vault vault) private vaults;
 
     constructor(uint64 inactivityWindow_) {
         if (inactivityWindow_ == 0) revert InvalidInactivityWindow();
@@ -58,6 +67,7 @@ contract EternalGarden {
             heartbeatCount: 1,
             state: GardenState.GROWING
         });
+        delete vaults[msg.sender];
 
         emit GardenPlanted(msg.sender, cipherHash, publicMetaHash, timestamp);
         emit Heartbeat(msg.sender, 1, timestamp);
@@ -97,6 +107,26 @@ contract EternalGarden {
         return gardens[owner];
     }
 
+    /// @notice Registers the offchain escrow commitment for the caller's growing garden.
+    /// @dev The contract never receives the wrapped key or the recipient address.
+    function setVault(bytes32 vaultCommitment, bytes32 recipientHash, bytes32 keyHash) external {
+        Garden storage garden = gardens[msg.sender];
+        if (garden.state != GardenState.GROWING) revert GardenNotGrowing();
+        if (vaultCommitment == bytes32(0)) revert EmptyVaultCommitment();
+
+        vaults[msg.sender] = Vault({
+            vaultCommitment: vaultCommitment,
+            recipientHash: recipientHash,
+            keyHash: keyHash
+        });
+
+        emit VaultRegistered(msg.sender, vaultCommitment, recipientHash);
+    }
+
+    function vaultOf(address owner) external view returns (Vault memory) {
+        return vaults[owner];
+    }
+
     function deadlineOf(address owner) public view returns (uint256) {
         Garden storage garden = gardens[owner];
         if (garden.state == GardenState.NONE) return 0;
@@ -105,6 +135,14 @@ contract EternalGarden {
 
     function canSeal(address owner) external view returns (bool) {
         Garden storage garden = gardens[owner];
+        return
+            garden.state == GardenState.GROWING && block.timestamp > uint256(garden.lastHeartbeat) + inactivityWindow;
+    }
+
+    /// @notice True once the garden is sealed or has expired, including after `sealEternally`.
+    function isRevealable(address owner) external view returns (bool) {
+        Garden storage garden = gardens[owner];
+        if (garden.state == GardenState.ETERNAL) return true;
         return
             garden.state == GardenState.GROWING && block.timestamp > uint256(garden.lastHeartbeat) + inactivityWindow;
     }
