@@ -49,7 +49,7 @@ function isAddress(value) {
 }
 
 function hashAddress(address) {
-  return keccakHex(fromHex(address));
+  return `0x${keccakHex(fromHex(address))}`;
 }
 
 function escrowDir(owner) {
@@ -129,8 +129,9 @@ async function handleRegister(body) {
   if (!isAddress(body.address)) return [400, { error: "address is invalid" }];
   const publicKey = fromHex(body.publicKey ?? "");
   if (!secp256k1.utils.isValidPublicKey(publicKey)) return [400, { error: "publicKey is invalid" }];
-  await saveRecipient(body.address, toHex(publicKey));
-  return [200, { address: body.address.toLowerCase(), publicKey: toHex(publicKey) }];
+  const publicKeyHex = `0x${toHex(publicKey)}`;
+  await saveRecipient(body.address, publicKeyHex);
+  return [200, { address: body.address.toLowerCase(), publicKey: publicKeyHex }];
 }
 
 async function handleEscrow(body) {

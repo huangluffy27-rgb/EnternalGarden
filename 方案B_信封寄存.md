@@ -169,6 +169,8 @@ GET  /status   ?owner=0x...  → { state: ESCROWED | DELIVERABLE | CLAIMED }
 
 - 原设计用 `canSeal` 判断可否领取，但花园封存后 `canSeal` 返回 false，会导致永远领不到；因此合约新增 `isRevealable`（已封存或已过期即为 true），托管库改为读该视图。
 - 托管库不信任缓存的 `state`，每次 `/claim` 都实时 `eth_call isRevealable`；链不可达时返回 503 而不是放行。
+- `/register` 返回的公钥缺少 `0x` 前缀，已统一为带前缀的十六进制。
+- `hashAddress` 漏了 `0x` 前缀，导致合法接收人也被判 403；已修正，这也是端到端联调发现的问题。
 
 ### 验证结果
 
@@ -179,11 +181,12 @@ GET  /status   ?owner=0x...  → { state: ESCROWED | DELIVERABLE | CLAIMED }
 | `yarn hardhat:check-types` | 通过 |
 | `yarn next:check-types` | 通过 |
 | `yarn next:lint` / `hardhat:lint` | 0 error，0 warning |
+| 本地链端到端（`packages/hardhat/scripts/vault-e2e.mjs`） | 通过：加密 → 托管 → 种花 → 未到期拒领 → 非接收人拒领 → 第三方封存 → 领取 → 解密 → 篡改信封拒解 → 落盘无明文 |
 
 ### 尚未完成
 
 - 合约 ABI 已变（新增 `setVault` / `vaultOf` / `isRevealable`），**必须重新部署**并重新生成 `deployedContracts.ts`；当前前端 ABI 为手写补齐，指向旧地址会在运行时报错。
-- 未做 Testnet 端到端联调（种花 → 上传托管 → 到期封存 → 领取解密）。
+- 未做 Testnet 端到端联调（本地链已通过，测试网待部署后复跑）。
 - 未接入 WORM 存储，演示版使用本地目录；生产需换 S3 Object Lock 或 Arweave。
 - 未接入邮件/推送通知，接收人需主动打开 `/claim` 查询。
 
