@@ -232,6 +232,7 @@ const Plant: NextPage = () => {
             {vaultState && <p className="text-xs text-success mt-2">{vaultState}</p>}
           </div>
         )}
+        {!cipherHash && vaultState && <p className="text-xs text-success mt-2">{vaultState}</p>}
 
         {connectedAddress && (
           <p className="text-xs opacity-60 mt-6">

@@ -171,6 +171,7 @@ GET  /status   ?owner=0x...  → { state: ESCROWED | DELIVERABLE | CLAIMED }
 - 托管库不信任缓存的 `state`，每次 `/claim` 都实时 `eth_call isRevealable`；链不可达时返回 503 而不是放行。
 - `/register` 返回的公钥缺少 `0x` 前缀，已统一为带前缀的十六进制。
 - `hashAddress` 漏了 `0x` 前缀，导致合法接收人也被判 403；已修正，这也是端到端联调发现的问题。
+- `/plant` 种花成功后 `cipherHash` 被清空，而「已托管」状态文本原先嵌在 `{cipherHash && …}` 条件块内，导致成功提示永远不显示；已移出条件块，页面级走查发现。
 
 ### 验证结果
 
@@ -182,6 +183,7 @@ GET  /status   ?owner=0x...  → { state: ESCROWED | DELIVERABLE | CLAIMED }
 | `yarn next:check-types` | 通过 |
 | `yarn next:lint` / `hardhat:lint` | 0 error，0 warning |
 | 本地链端到端（`packages/hardhat/scripts/vault-e2e.mjs`） | 通过：加密 → 托管 → 种花 → 未到期拒领 → 非接收人拒领 → 第三方封存 → 领取 → 解密 → 篡改信封拒解 → 落盘无明文 |
+| 浏览器钱包页面走查（注入式 MetaMask 兼容 provider，owner + recipient 双角色） | 通过：`/claim` 登记公钥 → `/plant` 加密并托管种花 → `/garden` 等待 90 秒 → 见证花开 → `/claim` 领取并解密显示明文；控制台无 error |
 
 ### Monad Testnet 部署与联调（2026-12-17）
 
