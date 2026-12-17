@@ -48,7 +48,7 @@ describe("EternalGarden", function () {
       const [, owner] = await ethers.getSigners();
       const latest = BigInt(await networkHelpers.time.latest());
 
-      await expect(eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH))
+      await expect(eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH))
         .to.emit(eternalGarden, "GardenPlanted")
         .withArgs(owner.address, 0n, CIPHER_HASH, META_HASH, latest + 1n)
         .and.to.emit(eternalGarden, "Heartbeat")
@@ -70,7 +70,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await expect(eternalGarden.connect(owner).plant(ZERO_HASH, META_HASH)).to.be.revertedWithCustomError(
+      await expect(eternalGarden.connect(owner).plant(ZERO_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH)).to.be.revertedWithCustomError(
         eternalGarden,
         "EmptyCipherHash",
       );
@@ -80,8 +80,8 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
-      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
+      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
 
       const garden = await eternalGarden.gardenOf(owner.address);
       expect(garden.flowerCount).to.equal(2n);
@@ -98,10 +98,10 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       const deadline = await expireCurrentWindow(owner.address, eternalGarden);
 
-      await expect(eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH))
+      await expect(eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH))
         .to.be.revertedWithCustomError(eternalGarden, "GardenExpired")
         .withArgs(deadline);
     });
@@ -110,11 +110,13 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       const deadline = await eternalGarden.deadlineOf(owner.address);
       await networkHelpers.time.setNextBlockTimestamp(Number(deadline));
 
-      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH, { gasLimit: 300_000n });
+      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH, {
+        gasLimit: 300_000n,
+      });
       expect((await eternalGarden.gardenOf(owner.address)).flowerCount).to.equal(2n);
     });
 
@@ -122,14 +124,14 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner, witness] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
-      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
+      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await expireCurrentWindow(owner.address, eternalGarden);
       await eternalGarden.connect(witness).sealEternally(owner.address, 0n);
       await eternalGarden.connect(witness).sealEternally(owner.address, 1n);
 
       const latest = BigInt(await networkHelpers.time.latest());
-      await expect(eternalGarden.connect(owner).plant(THIRD_HASH, META_HASH))
+      await expect(eternalGarden.connect(owner).plant(THIRD_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH))
         .to.emit(eternalGarden, "GardenPlanted")
         .withArgs(owner.address, 2n, THIRD_HASH, META_HASH, latest + 1n);
 
@@ -140,6 +142,22 @@ describe("EternalGarden", function () {
       expect(flowers[2]?.state).to.equal(1n); // GROWING
       expect(await eternalGarden.deadlineOf(owner.address)).to.equal(latest + 1n + BigInt(WINDOW));
     });
+
+    it("registers escrow metadata in the same plant transaction", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner] = await ethers.getSigners();
+
+      await expect(
+        eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, VAULT_COMMITMENT, RECIPIENT_HASH, KEY_HASH),
+      )
+        .to.emit(eternalGarden, "VaultRegistered")
+        .withArgs(owner.address, 0n, VAULT_COMMITMENT, RECIPIENT_HASH);
+
+      const flower = await eternalGarden.flowerOf(owner.address, 0n);
+      expect(flower.vaultCommitment).to.equal(VAULT_COMMITMENT);
+      expect(flower.recipientHash).to.equal(RECIPIENT_HASH);
+      expect(flower.keyHash).to.equal(KEY_HASH);
+    });
   });
 
   describe("heartbeat", function () {
@@ -147,7 +165,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await networkHelpers.time.increase(30);
 
       const tx = await eternalGarden.connect(owner).heartbeat();
@@ -165,7 +183,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       const deadline = await eternalGarden.deadlineOf(owner.address);
       await networkHelpers.time.setNextBlockTimestamp(Number(deadline));
 
@@ -177,7 +195,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       const deadline = await expireCurrentWindow(owner.address, eternalGarden);
 
       await expect(eternalGarden.connect(owner).heartbeat())
@@ -194,7 +212,7 @@ describe("EternalGarden", function () {
         "GardenNotGrowing",
       );
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await expireCurrentWindow(owner.address, eternalGarden);
       await eternalGarden.connect(witness).sealEternally(owner.address, 0n);
 
@@ -210,7 +228,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await expect(eternalGarden.connect(owner).setVault(0n, VAULT_COMMITMENT, RECIPIENT_HASH, KEY_HASH))
         .to.emit(eternalGarden, "VaultRegistered")
         .withArgs(owner.address, 0n, VAULT_COMMITMENT, RECIPIENT_HASH);
@@ -225,7 +243,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await expect(
         eternalGarden.connect(owner).setVault(0n, ZERO_HASH, RECIPIENT_HASH, KEY_HASH),
       ).to.be.revertedWithCustomError(eternalGarden, "EmptyVaultCommitment");
@@ -235,7 +253,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await expect(
         eternalGarden.connect(owner).setVault(1n, VAULT_COMMITMENT, RECIPIENT_HASH, KEY_HASH),
       ).to.be.revertedWithCustomError(eternalGarden, "FlowerNotFound");
@@ -245,8 +263,8 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
-      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
+      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await eternalGarden.connect(owner).setVault(0n, VAULT_COMMITMENT, RECIPIENT_HASH, KEY_HASH);
       await eternalGarden.connect(owner).setVault(1n, NEXT_COMMITMENT, RECIPIENT_HASH, KEY_HASH);
       await eternalGarden.connect(owner).setVault(0n, NEXT_COMMITMENT, RECIPIENT_HASH, KEY_HASH);
@@ -260,7 +278,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner, witness] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await expireCurrentWindow(owner.address, eternalGarden);
       await eternalGarden.connect(witness).sealEternally(owner.address, 0n);
 
@@ -275,7 +293,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner, witness] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       const deadline = await eternalGarden.deadlineOf(owner.address);
 
       await expect(eternalGarden.connect(witness).sealEternally(owner.address, 0n))
@@ -296,7 +314,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner, witness] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await expireCurrentWindow(owner.address, eternalGarden);
 
       await expect(eternalGarden.connect(witness).sealEternally(owner.address, 5n)).to.be.revertedWithCustomError(
@@ -309,8 +327,8 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner, witness] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
-      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
+      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await expireCurrentWindow(owner.address, eternalGarden);
 
       const tx = await eternalGarden.connect(witness).sealEternally(owner.address, 0n);
@@ -331,7 +349,7 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner, witness] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
       await expireCurrentWindow(owner.address, eternalGarden);
       await eternalGarden.connect(witness).sealEternally(owner.address, 0n);
 
@@ -346,8 +364,8 @@ describe("EternalGarden", function () {
       const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
       const [, owner, witness] = await ethers.getSigners();
 
-      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH);
-      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH);
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
+      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
 
       expect(await eternalGarden.canSeal(owner.address, 0n)).to.equal(false);
       expect(await eternalGarden.isRevealable(owner.address, 0n)).to.equal(false);
@@ -366,6 +384,59 @@ describe("EternalGarden", function () {
       expect(await eternalGarden.canSeal(owner.address, 0n)).to.equal(false);
       expect(await eternalGarden.isRevealable(owner.address, 0n)).to.equal(true);
       expect(await eternalGarden.hasGrowing(owner.address)).to.equal(true);
+    });
+  });
+
+  describe("sealExpired", function () {
+    it("seals every growing flower in one transaction", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner, witness] = await ethers.getSigners();
+
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
+      await eternalGarden.connect(owner).plant(SECOND_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
+      await expireCurrentWindow(owner.address, eternalGarden);
+
+      const tx = await eternalGarden.connect(witness).sealExpired(owner.address);
+      const latest = await networkHelpers.time.latest();
+      await expect(tx).to.emit(eternalGarden, "GardenEternallySealed").withArgs(owner.address, 0n, witness.address, latest);
+      await expect(tx).to.emit(eternalGarden, "GardenEternallySealed").withArgs(owner.address, 1n, witness.address, latest);
+
+      const flowers = await eternalGarden.flowersOf(owner.address);
+      expect(flowers[0]?.state).to.equal(2n);
+      expect(flowers[1]?.state).to.equal(2n);
+      expect(await eternalGarden.hasGrowing(owner.address)).to.equal(false);
+      expect(await eternalGarden.canSeal(owner.address, 0n)).to.equal(false);
+    });
+
+    it("reverts before the deadline", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner, witness] = await ethers.getSigners();
+
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
+      const deadline = await eternalGarden.deadlineOf(owner.address);
+
+      await expect(eternalGarden.connect(witness).sealExpired(owner.address))
+        .to.be.revertedWithCustomError(eternalGarden, "GardenStillAlive")
+        .withArgs(deadline);
+    });
+
+    it("requires at least one growing flower", async function () {
+      const { eternalGarden } = await networkHelpers.loadFixture(deployFixture);
+      const [, owner, witness] = await ethers.getSigners();
+
+      await expect(eternalGarden.connect(witness).sealExpired(owner.address)).to.be.revertedWithCustomError(
+        eternalGarden,
+        "GardenNotGrowing",
+      );
+
+      await eternalGarden.connect(owner).plant(CIPHER_HASH, META_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH);
+      await expireCurrentWindow(owner.address, eternalGarden);
+      await eternalGarden.connect(witness).sealExpired(owner.address);
+
+      await expect(eternalGarden.connect(witness).sealExpired(owner.address)).to.be.revertedWithCustomError(
+        eternalGarden,
+        "GardenNotGrowing",
+      );
     });
   });
 });

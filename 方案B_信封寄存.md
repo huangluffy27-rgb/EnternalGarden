@@ -233,3 +233,34 @@ GET  /status   ?owner=0x...  → { state: ESCROWED | DELIVERABLE | CLAIMED }
 | 测试网端到端（一园两朵花：一朵托管、一朵普通） | 通过：两朵同时 `GROWING`；未到期拒领、非接收人拒领、第三方逐朵封存、第 0 朵领取解密成功、第 1 朵无托管返回 404、落盘无明文 |
 | 页面核对 | `/garden` 显示两朵花且均为「已永恒封存」、第 0 朵显示「已托管」；`/claim?owner=…&flower=0` 自动回填花编号 |
 
+## 16. 交互优化（2026-12-18）
+
+### 改动内容
+
+- **种花合并为一笔交易**：`plant(cipherHash, publicMetaHash, vaultCommitment, recipientHash, keyHash)`，托管参数直接并入种花交易（`vaultCommitment` 非零时同时发出 `VaultRegistered`）。`setVault` 保留，用于封存前更换接收人。
+- **批量封存**：新增 `sealExpired(owner)`，一次交易封存该花园所有 `GROWING` 且共享窗口已到期的花，逐朵发出 `GardenEternallySealed`；未到期 revert `GardenStillAlive`，无生长中花 revert `GardenNotGrowing`。
+- **前端一键种花**：`/plant` 合并为单个「🌱 种花（本地加密，一次确认）」按钮，自动完成本地加密、校验接收人公钥、发一笔 `plant` 交易、上传托管库；成功后显示第几朵花并可下载胶囊。
+- **发送前预检**：若地址存在「已到期但尚未封存」的花，前端在发交易前拦截并提示先到花园页一键封存，避免用户确认一笔必然 revert 的交易。
+- **一键封存**：`/garden` 到期后显示「🌼 一键封存全部到期花（N 朵）」，同时到期后隐藏心跳按钮。
+
+### 新部署
+
+- 合约地址：`0xf757420892da88539e8d019c162bf84c9ce6276b`
+- 部署交易：`0xe63c6be00ddeab02730ab6de46a5dd552f4969be20a1fe90c0d9c9684e6b44a1`
+- 链上读取 `inactivityWindow()` = `90` 秒；运行时代码 5,199 字节；BlockVision Sourcify 验证通过
+- 旧合约 `0xbb0d7b0ae08daeba265050cd9b636f00152df938` 与更早的 `0x93b1…1f11` 保留为历史版本
+
+### 验证结果
+
+| 检查 | 结果 |
+|---|---|
+| Hardhat 测试 | 26/26 通过（新增 plant 合并托管参数、`sealExpired` 批量封存的用例） |
+| `hardhat:check-types` / `next:check-types` / `next:lint` | 通过 |
+| 测试网端到端 | 通过：第 0 朵在 `plant` 交易内带上托管承诺；两朵并存；到期后 `sealExpired` 一笔封存两朵；第 0 朵领取解密成功；第 1 朵无托管 404 |
+| 页面核对 | `/plant` 显示单按钮「本地加密，一次确认」；`/garden` 显示两朵已封存花、第 0 朵已托管；`/claim` 花编号字段正常 |
+
+### 后续可选优化（未实现）
+
+- 正式部署把 `inactivityWindow` 设为 30 天并加到期提醒，将心跳确认频率降到每月一次；
+- 智能账户会话密钥（ERC-4337 / ERC-7702）或 EIP-712 + relayer，实现心跳免弹窗续期。
+

@@ -155,6 +155,12 @@ const GardenView: NextPage = () => {
   const growing = flowerList.filter(flower => Number(flower.state) === 1);
   const isOwner = connectedAddress?.toLowerCase() === gardenAddress.toLowerCase();
   const remaining = deadline ? Number(deadline) - now : 0;
+  const expired = Boolean(deadline) && growing.length > 0 && now > Number(deadline);
+
+  const refreshAll = () => {
+    void refetchGarden();
+    void refetchFlowers();
+  };
 
   const handleHeartbeat = async () => {
     if (!deployedContract || isWrongNetwork) return;
@@ -163,15 +169,22 @@ const GardenView: NextPage = () => {
       if (!transactionHash) return;
 
       notification.success("💧 心跳已上链，花园里的花继续生长");
-      await Promise.all([refetchGarden(), refetchFlowers()]);
+      refreshAll();
     } catch (error) {
       notification.error(getParsedError(error));
     }
   };
 
-  const refreshAll = () => {
-    void refetchGarden();
-    void refetchFlowers();
+  const handleSealExpired = async () => {
+    if (!deployedContract || isWrongNetwork) return;
+    try {
+      const transactionHash = await writeContractAsync({ functionName: "sealExpired", args: [gardenAddress] });
+      if (!transactionHash) return;
+      notification.success("🌼 已到期的花全部进入永恒封存");
+      refreshAll();
+    } catch (error) {
+      notification.error(getParsedError(error));
+    }
   };
 
   return (
@@ -215,7 +228,7 @@ const GardenView: NextPage = () => {
           </div>
         </div>
 
-        {isOwner && growing.length > 0 && (
+        {isOwner && growing.length > 0 && !expired && (
           <div className="flex flex-col items-center gap-3 mb-6">
             <button
               className="btn btn-primary"
@@ -223,6 +236,18 @@ const GardenView: NextPage = () => {
               disabled={!deployedContract || isWrongNetwork || isTransactionBusy}
             >
               {isTransactionBusy ? "等待链上确认…" : "💧 我还在（心跳，续期花园内所有花）"}
+            </button>
+          </div>
+        )}
+
+        {growing.length > 0 && expired && (
+          <div className="flex flex-col items-center gap-3 mb-6">
+            <button
+              className="btn btn-secondary"
+              onClick={handleSealExpired}
+              disabled={!deployedContract || isWrongNetwork || isTransactionBusy}
+            >
+              {isTransactionBusy ? "等待链上确认…" : `🌼 一键封存全部到期花（${growing.length} 朵）`}
             </button>
           </div>
         )}

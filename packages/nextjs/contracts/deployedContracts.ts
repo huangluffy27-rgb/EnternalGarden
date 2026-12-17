@@ -7,7 +7,7 @@ import { GenericContractsDeclaration } from "~~/utils/scaffold-eth/contract";
 const deployedContracts = {
   10143: {
     EternalGarden: {
-      address: "0xbb0d7b0ae08daeba265050cd9b636f00152df938",
+      address: "0xf757420892da88539e8d019c162bf84c9ce6276b",
       abi: [
         {
           inputs: [
@@ -487,6 +487,21 @@ const deployedContracts = {
               name: "publicMetaHash",
               type: "bytes32",
             },
+            {
+              internalType: "bytes32",
+              name: "vaultCommitment",
+              type: "bytes32",
+            },
+            {
+              internalType: "bytes32",
+              name: "recipientHash",
+              type: "bytes32",
+            },
+            {
+              internalType: "bytes32",
+              name: "keyHash",
+              type: "bytes32",
+            },
           ],
           name: "plant",
           outputs: [
@@ -520,6 +535,25 @@ const deployedContracts = {
         {
           inputs: [
             {
+              internalType: "address",
+              name: "owner",
+              type: "address",
+            },
+          ],
+          name: "sealExpired",
+          outputs: [
+            {
+              internalType: "uint256",
+              name: "sealedCount",
+              type: "uint256",
+            },
+          ],
+          stateMutability: "nonpayable",
+          type: "function",
+        },
+        {
+          inputs: [
+            {
               internalType: "uint256",
               name: "flowerId",
               type: "uint256",
@@ -547,7 +581,7 @@ const deployedContracts = {
         },
       ],
       inheritedFunctions: {},
-      deployedOnBlock: 88972875,
+      deployedOnBlock: 88988104,
     },
   },
 } as const;
