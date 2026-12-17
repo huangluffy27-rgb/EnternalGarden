@@ -20,6 +20,7 @@ broadcast/
 .env
 .env.*
 !.env.example
+packages/vault/data/
 
 # Foundry local artifacts
 contracts/lib/

@@ -47,6 +47,11 @@ const GardenView: NextPage = () => {
     functionName: "canSeal",
     args: [gardenAddress],
   });
+  const { data: vault } = useScaffoldReadContract({
+    contractName: "EternalGarden",
+    functionName: "vaultOf",
+    args: [gardenAddress],
+  });
 
   const { writeContractAsync, isPending, isMining } = useScaffoldWriteContract({ contractName: "EternalGarden" });
   const isWrongNetwork = isConnected && chain?.id !== targetNetwork.id;
@@ -122,6 +127,18 @@ const GardenView: NextPage = () => {
                 {state === 1 && <li>距封存倒计时：{remaining > 0 ? `${remaining} 秒` : "已到期"}</li>}
                 {state === 2 && <li>封存时间：{new Date(Number(garden.sealedAt) * 1000).toLocaleString()}</li>}
               </ul>
+            )}
+            {vault && vault.vaultCommitment !== `0x${"00".repeat(32)}` && (
+              <div className="mt-3 text-xs opacity-70">
+                <p>这朵花园已托管，托管承诺：{vault.vaultCommitment.slice(0, 10)}…</p>
+                <p>
+                  封存后指定接收人可在{" "}
+                  <a className="link" href={`/claim?owner=${gardenAddress}`}>
+                    领取页
+                  </a>{" "}
+                  解密。
+                </p>
+              </div>
             )}
             {state === 0 && <p className="text-sm opacity-70 mt-2">这座花园还没有被种植。</p>}
           </div>

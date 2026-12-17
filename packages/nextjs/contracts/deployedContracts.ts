@@ -7,7 +7,7 @@ import { GenericContractsDeclaration } from "~~/utils/scaffold-eth/contract";
 const deployedContracts = {
   10143: {
     EternalGarden: {
-      address: "0x848118da99a88b93f81f79fc2f8ef5b9a7ea87e9",
+      address: "0x93b13ecb7073824a2db59028ac300092b39a1f11",
       abi: [
         {
           inputs: [
@@ -23,6 +23,11 @@ const deployedContracts = {
         {
           inputs: [],
           name: "EmptyCipherHash",
+          type: "error",
+        },
+        {
+          inputs: [],
+          name: "EmptyVaultCommitment",
           type: "error",
         },
         {
@@ -149,6 +154,31 @@ const deployedContracts = {
           type: "event",
         },
         {
+          anonymous: false,
+          inputs: [
+            {
+              indexed: true,
+              internalType: "address",
+              name: "owner",
+              type: "address",
+            },
+            {
+              indexed: false,
+              internalType: "bytes32",
+              name: "vaultCommitment",
+              type: "bytes32",
+            },
+            {
+              indexed: false,
+              internalType: "bytes32",
+              name: "recipientHash",
+              type: "bytes32",
+            },
+          ],
+          name: "VaultRegistered",
+          type: "event",
+        },
+        {
           inputs: [
             {
               internalType: "address",
@@ -265,6 +295,25 @@ const deployedContracts = {
         {
           inputs: [
             {
+              internalType: "address",
+              name: "owner",
+              type: "address",
+            },
+          ],
+          name: "isRevealable",
+          outputs: [
+            {
+              internalType: "bool",
+              name: "",
+              type: "bool",
+            },
+          ],
+          stateMutability: "view",
+          type: "function",
+        },
+        {
+          inputs: [
+            {
               internalType: "bytes32",
               name: "cipherHash",
               type: "bytes32",
@@ -293,9 +342,68 @@ const deployedContracts = {
           stateMutability: "nonpayable",
           type: "function",
         },
+        {
+          inputs: [
+            {
+              internalType: "bytes32",
+              name: "vaultCommitment",
+              type: "bytes32",
+            },
+            {
+              internalType: "bytes32",
+              name: "recipientHash",
+              type: "bytes32",
+            },
+            {
+              internalType: "bytes32",
+              name: "keyHash",
+              type: "bytes32",
+            },
+          ],
+          name: "setVault",
+          outputs: [],
+          stateMutability: "nonpayable",
+          type: "function",
+        },
+        {
+          inputs: [
+            {
+              internalType: "address",
+              name: "owner",
+              type: "address",
+            },
+          ],
+          name: "vaultOf",
+          outputs: [
+            {
+              components: [
+                {
+                  internalType: "bytes32",
+                  name: "vaultCommitment",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "recipientHash",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "keyHash",
+                  type: "bytes32",
+                },
+              ],
+              internalType: "struct EternalGarden.Vault",
+              name: "",
+              type: "tuple",
+            },
+          ],
+          stateMutability: "view",
+          type: "function",
+        },
       ],
       inheritedFunctions: {},
-      deployedOnBlock: 81557161,
+      deployedOnBlock: 88897962,
     },
   },
 } as const;

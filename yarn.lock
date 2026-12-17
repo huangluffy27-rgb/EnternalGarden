@@ -1041,9 +1041,19 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@eternal-garden/capsule@workspace:packages/capsule"
   dependencies:
+    "@noble/curves": "npm:2.4.0"
     "@noble/hashes": "npm:2.4.0"
     "@types/node": "npm:26.6.6"
     typescript: "npm:5.9.3"
+  languageName: unknown
+  linkType: soft
+
+"@eternal-garden/vault@workspace:packages/vault":
+  version: 0.0.0-use.local
+  resolution: "@eternal-garden/vault@workspace:packages/vault"
+  dependencies:
+    "@noble/curves": "npm:2.4.0"
+    "@noble/hashes": "npm:2.4.0"
   languageName: unknown
   linkType: soft
 
@@ -2553,21 +2563,21 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@noble/curves@npm:2.4.0, @noble/curves@npm:^2.0.1":
+  version: 2.4.0
+  resolution: "@noble/curves@npm:2.4.0"
+  dependencies:
+    "@noble/hashes": "npm:2.4.0"
+  checksum: 10/9d9c592c500a6248068200ce46e1bde5e4df03c4162a528397f7a5f02c885a0408dc20d365e6224b63efef3fc3ea26fc1c9c8338d602fc78991feadb2e425968
+  languageName: node
+  linkType: hard
+
 "@noble/curves@npm:^1.6.0, @noble/curves@npm:^1.9.7, @noble/curves@npm:~1.9.0":
   version: 1.9.7
   resolution: "@noble/curves@npm:1.9.7"
   dependencies:
     "@noble/hashes": "npm:1.8.0"
   checksum: 10/3cfe2735ea94972988ca9e217e0ebb2044372a7160b2079bf885da789492a6291fc8bf76ca3d8bf8dee477847ee2d6fac267d1e6c4f555054059f5e8c4865d44
-  languageName: node
-  linkType: hard
-
-"@noble/curves@npm:^2.0.1":
-  version: 2.4.0
-  resolution: "@noble/curves@npm:2.4.0"
-  dependencies:
-    "@noble/hashes": "npm:2.4.0"
-  checksum: 10/9d9c592c500a6248068200ce46e1bde5e4df03c4162a528397f7a5f02c885a0408dc20d365e6224b63efef3fc3ea26fc1c9c8338d602fc78991feadb2e425968
   languageName: node
   linkType: hard
 
