@@ -1,5 +1,6 @@
 /**
  * End-to-end check for plan B (local Hardhat node or Monad Testnet + vault service).
+ * Covers multiple flowers under one garden: one escrowed flower and one plain flower.
  *
  * Prereqs (run from the repository root):
  *   1. deploy the contract (local `hardhat deploy --network default`, or the testnet deployment)
@@ -17,6 +18,7 @@ import {
   createRecipientKeyPair,
   decryptCapsule,
   encryptCapsuleForRecipient,
+  encryptTextCapsule,
   hashCapsule,
   keyHashOf,
   unwrapContentKey,
@@ -30,14 +32,14 @@ const OWNER_KEY = process.env.E2E_OWNER_KEY ?? "";
 const EXPECTED_CHAIN_ID = BigInt(process.env.E2E_CHAIN_ID ?? "31337");
 const ZERO_HASH = `0x${"00".repeat(32)}`;
 const SECRET = "端到端联调：这封信只该由指定钱包在封存后打开。";
+const PLAIN_SECRET = "同一花园里的第二朵花（普通模式）。";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const deploymentPath =
   process.env.E2E_DEPLOYMENT ?? path.join(here, "../deployments/default/EternalGarden.json");
 const deployment = JSON.parse(readFileSync(deploymentPath, "utf8"));
 
-const toHex = bytes =>
-  `0x${Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("")}`;
+const toHex = bytes => `0x${Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("")}`;
 
 const fromHex = value => {
   const clean = value.startsWith("0x") ? value.slice(2) : value;
@@ -118,8 +120,26 @@ const escrowed = await encryptCapsuleForRecipient(new TextEncoder().encode(SECRE
   address: recipientAddress,
   publicKey: recipientKeys.publicKey,
 });
+
+step("链上种下两朵花（一园多花）");
+const plantReceipt = await (await garden.plant(escrowed.cipherHash, ZERO_HASH)).wait();
+assert.ok(plantReceipt);
+let flowers = await garden.flowersOf(ownerAddress);
+assert.equal(flowers.length, 1, "first flower planted");
+const flowerId = flowers.length - 1;
+assert.equal(flowers[flowerId].cipherHash, escrowed.cipherHash);
+
+const plain = await encryptTextCapsule(PLAIN_SECRET);
+await (await garden.plant(plain.cipherHash, ZERO_HASH)).wait();
+flowers = await garden.flowersOf(ownerAddress);
+assert.equal(flowers.length, 2, "second flower coexists with the first");
+assert.equal(flowers[1].cipherHash, plain.cipherHash);
+console.log("flower ids 0 and 1 both GROWING");
+
+step("上传托管（绑定到第 0 朵花）并登记托管承诺");
 const escrowBody = {
   owner: ownerAddress,
+  flowerId,
   cipherHash: escrowed.cipherHash,
   recipientHash: escrowed.recipientHash,
   keyHash: escrowed.keyHash,
@@ -134,23 +154,21 @@ step("托管只写一次：重复提交必须被拒绝");
 const duplicate = await post("/escrow", escrowBody);
 assert.equal(duplicate.status, 409);
 
-step("链上种花并登记托管承诺");
-await (await garden.plant(escrowed.cipherHash, ZERO_HASH)).wait();
-await (await garden.setVault(escrowed.vaultCommitment, escrowed.recipientHash, escrowed.keyHash)).wait();
-const vault = await garden.vaultOf(ownerAddress);
-assert.equal(vault.vaultCommitment, escrowed.vaultCommitment);
-assert.equal(await garden.isRevealable(ownerAddress), false);
+await (await garden.setVault(flowerId, escrowed.vaultCommitment, escrowed.recipientHash, escrowed.keyHash)).wait();
+const flower = await garden.flowerOf(ownerAddress, flowerId);
+assert.equal(flower.vaultCommitment, escrowed.vaultCommitment);
+assert.equal(await garden.isRevealable(ownerAddress, flowerId), false);
 
 step("未到期时领取必须被拒绝");
-const early = await get(`/claim?owner=${ownerAddress}&address=${recipientAddress}`);
+const early = await get(`/claim?owner=${ownerAddress}&flower=${flowerId}&address=${recipientAddress}`);
 assert.equal(early.status, 409, JSON.stringify(early.body));
 assert.equal(early.body.capsule, undefined);
 
 step("非指定钱包领取必须被拒绝");
-const wrongWallet = await get(`/claim?owner=${ownerAddress}&address=${witnessAddress}`);
+const wrongWallet = await get(`/claim?owner=${ownerAddress}&flower=${flowerId}&address=${witnessAddress}`);
 assert.equal(wrongWallet.status, 403);
 
-step("推进时间到封存窗口之后，由第三方见证花开");
+step("推进时间到封存窗口之后，由第三方逐朵见证花开");
 if (OWNER_KEY) {
   const deadline = Number(await garden.deadlineOf(ownerAddress));
   const waitMs = deadline * 1000 - Date.now() + 3000;
@@ -158,26 +176,31 @@ if (OWNER_KEY) {
     console.log(`waiting ${Math.ceil(waitMs / 1000)}s for the inactivity window on chain...`);
     await new Promise(resolve => setTimeout(resolve, waitMs));
   }
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    try {
-      const tx = await gardenAsWitness.sealEternally(ownerAddress);
-      await tx.wait();
-      break;
-    } catch (error) {
-      console.log(`seal not ready yet (${attempt + 1}/10), retrying in 3s`);
-      if (attempt === 9) throw error;
-      await new Promise(resolve => setTimeout(resolve, 3000));
+  for (const id of [0, 1]) {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      try {
+        const tx = await gardenAsWitness.sealEternally(ownerAddress, id);
+        await tx.wait();
+        break;
+      } catch (error) {
+        console.log(`seal #${id} not ready yet (${attempt + 1}/10), retrying in 3s`);
+        if (attempt === 9) throw error;
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      }
     }
   }
 } else {
   await provider.send("evm_increaseTime", [91]);
   await provider.send("evm_mine", []);
-  await (await gardenAsWitness.sealEternally(ownerAddress)).wait();
+  await (await gardenAsWitness.sealEternally(ownerAddress, 0)).wait();
+  await (await gardenAsWitness.sealEternally(ownerAddress, 1)).wait();
 }
-assert.equal(await garden.isRevealable(ownerAddress), true);
+assert.equal(await garden.isRevealable(ownerAddress, flowerId), true);
+assert.equal(Number((await garden.flowerOf(ownerAddress, 0)).state), 2);
+assert.equal(Number((await garden.flowerOf(ownerAddress, 1)).state), 2);
 
-step("指定钱包领取并本地解密");
-const claimed = await get(`/claim?owner=${ownerAddress}&address=${recipientAddress}`);
+step("指定钱包领取第 0 朵花并本地解密");
+const claimed = await get(`/claim?owner=${ownerAddress}&flower=${flowerId}&address=${recipientAddress}`);
 assert.equal(claimed.status, 200, JSON.stringify(claimed.body));
 const capsule = fromHex(claimed.body.capsule);
 const wrappedKey = fromHex(claimed.body.wrappedKey);
@@ -189,6 +212,10 @@ assert.equal(keyHashOf(contentKey), claimed.body.keyHash);
 const plaintext = new TextDecoder().decode(await decryptCapsule(capsule, contentKey));
 assert.equal(plaintext, SECRET);
 console.log(`decrypted: ${plaintext}`);
+
+step("没有托管的第 1 朵花不可领取");
+const plainClaim = await get(`/claim?owner=${ownerAddress}&flower=1&address=${recipientAddress}`);
+assert.equal(plainClaim.status, 404);
 
 step("信封被篡改时必须解不开");
 const tampered = wrappedKey.slice();
@@ -207,4 +234,4 @@ if (VAULT_DATA_DIR) {
   console.log(`scanned ${files.length} files under ${VAULT_DATA_DIR}`);
 }
 
-console.log("\n✅ E2E PASS：加密 → 托管 → 种花 → 拒领 → 封存 → 领取 → 解密 → 防篡改");
+console.log("\n✅ E2E PASS：一园多花 + 加密 → 托管 → 拒领 → 封存 → 领取 → 解密 → 防篡改");

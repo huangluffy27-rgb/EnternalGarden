@@ -6,20 +6,29 @@ import type { NextPage } from "next";
 import { isAddress } from "viem";
 import { useScaffoldReadContract } from "~~/hooks/scaffold-eth";
 
-function OnchainHash({ address }: { address: `0x${string}` }) {
-  const { data: garden } = useScaffoldReadContract({
+type FlowerData = { cipherHash: string; plantedAt: bigint | number; state: number };
+
+function OnchainHashes({ address }: { address: `0x${string}` }) {
+  const { data: flowers } = useScaffoldReadContract({
     contractName: "EternalGarden",
-    functionName: "gardenOf",
+    functionName: "flowersOf",
     args: [address],
   });
 
-  if (!garden) return <p className="text-sm opacity-60 mt-4">读取链上承诺中…（需先完成测试网部署）</p>;
-  if (garden.cipherHash === `0x${"00".repeat(32)}`)
-    return <p className="text-sm text-warning mt-4">该地址还没有花园。</p>;
+  if (!flowers) return <p className="text-sm opacity-60 mt-4">读取链上承诺中…（需先完成测试网部署）</p>;
+  const list = flowers as readonly FlowerData[];
+  if (list.length === 0) return <p className="text-sm text-warning mt-4">该地址还没有花园。</p>;
   return (
     <div className="mt-4">
-      <p className="text-sm font-medium">链上承诺 cipherHash：</p>
-      <code className="block break-all bg-base-300 p-3 rounded mt-1 text-xs">{garden.cipherHash}</code>
+      <p className="text-sm font-medium">链上共有 {list.length} 朵花：</p>
+      <ul className="mt-2 space-y-2">
+        {list.map((flower, index) => (
+          <li key={index} className="text-xs">
+            第 {index} 朵 · {Number(flower.state) === 2 ? "已封存" : "生长中"} ·{" "}
+            <code className="break-all">{flower.cipherHash}</code>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -61,7 +70,7 @@ const Verify: NextPage = () => {
             value={address}
             onChange={event => setAddress(event.target.value)}
           />
-          {validAddress && <OnchainHash address={address as `0x${string}`} />}
+          {validAddress && <OnchainHashes address={address as `0x${string}`} />}
         </div>
 
         <div className="mt-8">
@@ -87,21 +96,23 @@ const Verify: NextPage = () => {
 };
 
 function Comparison({ address, fileHash }: { address: `0x${string}`; fileHash: string }) {
-  const { data: garden } = useScaffoldReadContract({
+  const { data: flowers } = useScaffoldReadContract({
     contractName: "EternalGarden",
-    functionName: "gardenOf",
+    functionName: "flowersOf",
     args: [address],
   });
 
-  if (!garden || garden.cipherHash === `0x${"00".repeat(32)}`) return null;
+  if (!flowers) return null;
+  const list = flowers as readonly FlowerData[];
+  if (list.length === 0) return null;
 
-  const match = garden.cipherHash.toLowerCase() === fileHash.toLowerCase();
+  const matchIndex = list.findIndex(flower => flower.cipherHash.toLowerCase() === fileHash.toLowerCase());
 
   return (
-    <div className={`alert mt-8 ${match ? "alert-success" : "alert-error"}`}>
-      {match
-        ? "✅ 哈希一致：这份胶囊就是当初种下的那一份，内容未被篡改。"
-        : "❌ 哈希不一致：文件被修改过，或这不是对应花园的胶囊。"}
+    <div className={`alert mt-8 ${matchIndex !== -1 ? "alert-success" : "alert-error"}`}>
+      {matchIndex !== -1
+        ? `✅ 哈希一致：这份胶囊对应花园里的第 ${matchIndex} 朵花，内容未被篡改。`
+        : "❌ 哈希不一致：文件被修改过，或这不是该花园里的任何一朵花。"}
     </div>
   );
 }

@@ -30,14 +30,18 @@ const fromHex = (value: string) => {
 
 const Claim: NextPage = () => {
   const [owner, setOwner] = useState("");
+  const [flowerId, setFlowerId] = useState("");
   const [busy, setBusy] = useState(false);
   const [plaintext, setPlaintext] = useState<string | null>(null);
   const { address, isConnected } = useAccount();
   const { signMessageAsync } = useSignMessage();
 
   useEffect(() => {
-    const ownerParam = new URLSearchParams(window.location.search).get("owner");
+    const params = new URLSearchParams(window.location.search);
+    const ownerParam = params.get("owner");
     if (ownerParam) setOwner(ownerParam);
+    const flowerParam = params.get("flower");
+    if (flowerParam) setFlowerId(flowerParam);
   }, []);
 
   const register = async () => {
@@ -61,8 +65,8 @@ const Claim: NextPage = () => {
   };
 
   const claim = async () => {
-    if (!address || !isAddress(owner)) {
-      notification.error("请填写花园主人地址");
+    if (!address || !isAddress(owner) || !/^\d+$/.test(flowerId.trim())) {
+      notification.error("请填写花园主人地址与花编号");
       return;
     }
     setBusy(true);
@@ -71,7 +75,7 @@ const Claim: NextPage = () => {
       const signature = await signMessageAsync({ message: KEY_MESSAGE });
       const { secretKey } = deriveRecipientKeyPair(signature);
 
-      const response = await fetch(`${VAULT_URL}/claim?owner=${owner}&address=${address}`);
+      const response = await fetch(`${VAULT_URL}/claim?owner=${owner}&flower=${flowerId.trim()}&address=${address}`);
       const payload = (await response.json()) as {
         error?: string;
         cipherHash?: string;
@@ -139,7 +143,17 @@ const Claim: NextPage = () => {
         </div>
 
         <div className="mt-8">
-          <p className="text-sm font-medium mb-2">3. 封存后领取并解密</p>
+          <p className="text-sm font-medium mb-2">3. 花的编号（从 0 开始，见花园页）</p>
+          <input
+            className="input input-bordered w-full"
+            placeholder="0"
+            value={flowerId}
+            onChange={event => setFlowerId(event.target.value)}
+          />
+        </div>
+
+        <div className="mt-8">
+          <p className="text-sm font-medium mb-2">4. 封存后领取并解密</p>
           <button className="btn btn-primary" onClick={claim} disabled={busy || !isConnected}>
             {busy ? "等待解密…" : "领取并解密"}
           </button>

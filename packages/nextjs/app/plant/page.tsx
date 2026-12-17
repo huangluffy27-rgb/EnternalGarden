@@ -9,7 +9,7 @@ import {
 } from "@eternal-garden/capsule";
 import type { NextPage } from "next";
 import { isAddress } from "viem";
-import { useAccount } from "wagmi";
+import { useAccount, usePublicClient } from "wagmi";
 import { useDeployedContractInfo, useScaffoldWriteContract, useTargetNetwork } from "~~/hooks/scaffold-eth";
 import { getParsedError, notification } from "~~/utils/scaffold-eth";
 
@@ -21,6 +21,7 @@ const toHex = (bytes: Uint8Array) => `0x${Array.from(bytes, byte => byte.toStrin
 const Plant: NextPage = () => {
   const { address: connectedAddress, chain, isConnected } = useAccount();
   const { targetNetwork } = useTargetNetwork();
+  const publicClient = usePublicClient();
   const { data: deployedContract, isLoading: isContractLoading } = useDeployedContractInfo({
     contractName: "EternalGarden",
   });
@@ -31,6 +32,9 @@ const Plant: NextPage = () => {
   const [recipient, setRecipient] = useState("");
   const [escrowed, setEscrowed] = useState<EscrowedCapsule | null>(null);
   const [vaultState, setVaultState] = useState<string | null>(null);
+  const [result, setResult] = useState<{ flowerId: number; cipherHash: string; vaultState: string | null } | null>(
+    null,
+  );
   const [encrypting, setEncrypting] = useState(false);
   const { writeContractAsync, isPending, isMining } = useScaffoldWriteContract({ contractName: "EternalGarden" });
   const isWrongNetwork = isConnected && chain?.id !== targetNetwork.id;
@@ -44,6 +48,7 @@ const Plant: NextPage = () => {
     setEncrypting(true);
     setEscrowed(null);
     setVaultState(null);
+    setResult(null);
     try {
       if (escrowEnabled) {
         if (!isAddress(recipient)) throw new Error("请填写有效的接收人钱包地址");
@@ -84,19 +89,32 @@ const Plant: NextPage = () => {
   };
 
   const handlePlant = async () => {
-    if (!cipherHash || !deployedContract || isWrongNetwork) return;
+    if (!cipherHash || !deployedContract || isWrongNetwork || !connectedAddress) return;
+    let flowerId: number | null = null;
+    let vaultDone: string | null = null;
     try {
+      const transactionHash = await writeContractAsync({
+        functionName: "plant",
+        args: [cipherHash, ZERO_META_HASH],
+      });
+      if (!transactionHash || !publicClient) return;
+
+      const garden = (await publicClient.readContract({
+        address: deployedContract.address,
+        abi: deployedContract.abi,
+        functionName: "gardenOf",
+        args: [connectedAddress],
+      })) as { flowerCount: number };
+      flowerId = Number(garden.flowerCount) - 1;
+
       if (escrowed) {
-        if (!connectedAddress) {
-          notification.error("请先连接钱包再托管");
-          return;
-        }
         setVaultState("上传托管库中…");
         const response = await fetch(`${VAULT_URL}/escrow`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             owner: connectedAddress,
+            flowerId,
             cipherHash: escrowed.cipherHash,
             recipientHash: escrowed.recipientHash,
             keyHash: escrowed.keyHash,
@@ -107,33 +125,36 @@ const Plant: NextPage = () => {
         });
         if (!response.ok) {
           const payload = (await response.json().catch(() => ({}))) as { error?: string };
-          throw new Error(payload.error ?? "托管库拒绝接收");
+          throw new Error(`第 ${flowerId} 朵花已上链，但托管上传失败：${payload.error ?? "托管库拒绝接收"}`);
         }
-      }
 
-      const transactionHash = await writeContractAsync({
-        functionName: "plant",
-        args: [cipherHash, ZERO_META_HASH],
-      });
-      if (!transactionHash) return;
-
-      if (escrowed) {
         setVaultState("登记托管承诺…");
         const vaultTx = await writeContractAsync({
           functionName: "setVault",
-          args: [escrowed.vaultCommitment, escrowed.recipientHash, escrowed.keyHash],
+          args: [BigInt(flowerId), escrowed.vaultCommitment, escrowed.recipientHash, escrowed.keyHash],
         });
-        if (!vaultTx) return;
-        setVaultState("已托管：封存后由接收人领取");
+        if (!vaultTx) {
+          throw new Error(`第 ${flowerId} 朵花已上链，但托管承诺登记未完成`);
+        }
+        vaultDone = "已托管：封存后由接收人领取";
       }
 
-      notification.success("🌱 种花交易已确认，花园开始生长");
+      notification.success(`🌱 第 ${flowerId} 朵花已种下`);
+      setResult({ flowerId, cipherHash, vaultState: vaultDone });
       setSecret("");
       setCapsule(null);
       setCipherHash(null);
       setEscrowed(null);
-    } catch (error) {
       setVaultState(null);
+    } catch (error) {
+      if (flowerId !== null) {
+        setResult({ flowerId, cipherHash, vaultState: vaultDone });
+        setSecret("");
+        setCapsule(null);
+        setCipherHash(null);
+        setEscrowed(null);
+        setVaultState(null);
+      }
       notification.error(getParsedError(error));
     }
   };
@@ -232,11 +253,22 @@ const Plant: NextPage = () => {
             {vaultState && <p className="text-xs text-success mt-2">{vaultState}</p>}
           </div>
         )}
-        {!cipherHash && vaultState && <p className="text-xs text-success mt-2">{vaultState}</p>}
+
+        {result && (
+          <div className="alert alert-success mt-6 text-sm">
+            <span>
+              🌱 第 {result.flowerId} 朵花已种下
+              {result.vaultState ? `（${result.vaultState}）` : ""}。
+              <a className="link ml-1" href={`/garden/${connectedAddress}`}>
+                查看我的花园
+              </a>
+            </span>
+          </div>
+        )}
 
         {connectedAddress && (
           <p className="text-xs opacity-60 mt-6">
-            你的花园地址：{connectedAddress}（当前周期封存后，可用同一地址开启新一轮）
+            你的花园地址：{connectedAddress}（一个花园可同时种多朵花；同一花园共享心跳窗口）
           </p>
         )}
       </div>
