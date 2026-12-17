@@ -75,7 +75,7 @@ let recipient;
 if (OWNER_KEY) {
   owner = new Wallet(OWNER_KEY, provider);
   witness = Wallet.createRandom().connect(provider);
-  const funding = await owner.sendTransaction({ to: witness.address, value: parseEther("0.01") });
+  const funding = await owner.sendTransaction({ to: witness.address, value: parseEther("0.03") });
   await funding.wait();
   recipient = Wallet.createRandom();
   console.log("remote mode: witness funded from owner; recipient is a fresh address");
