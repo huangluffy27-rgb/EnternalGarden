@@ -121,19 +121,29 @@ const escrowed = await encryptCapsuleForRecipient(new TextEncoder().encode(SECRE
   publicKey: recipientKeys.publicKey,
 });
 
-step("链上种下两朵花（一园多花）");
-const plantReceipt = await (await garden.plant(escrowed.cipherHash, ZERO_HASH)).wait();
+step("链上种下两朵花（一园多花；第 0 朵在种花交易里直接带上托管承诺）");
+const plantReceipt = await (
+  await garden.plant(
+    escrowed.cipherHash,
+    ZERO_HASH,
+    escrowed.vaultCommitment,
+    escrowed.recipientHash,
+    escrowed.keyHash,
+  )
+).wait();
 assert.ok(plantReceipt);
 let flowers = await garden.flowersOf(ownerAddress);
 assert.equal(flowers.length, 1, "first flower planted");
 const flowerId = flowers.length - 1;
 assert.equal(flowers[flowerId].cipherHash, escrowed.cipherHash);
+assert.equal(flowers[flowerId].vaultCommitment, escrowed.vaultCommitment);
 
 const plain = await encryptTextCapsule(PLAIN_SECRET);
-await (await garden.plant(plain.cipherHash, ZERO_HASH)).wait();
+await (await garden.plant(plain.cipherHash, ZERO_HASH, ZERO_HASH, ZERO_HASH, ZERO_HASH)).wait();
 flowers = await garden.flowersOf(ownerAddress);
 assert.equal(flowers.length, 2, "second flower coexists with the first");
 assert.equal(flowers[1].cipherHash, plain.cipherHash);
+assert.equal(flowers[1].vaultCommitment, ZERO_HASH);
 console.log("flower ids 0 and 1 both GROWING");
 
 step("上传托管（绑定到第 0 朵花）并登记托管承诺");
@@ -154,7 +164,6 @@ step("托管只写一次：重复提交必须被拒绝");
 const duplicate = await post("/escrow", escrowBody);
 assert.equal(duplicate.status, 409);
 
-await (await garden.setVault(flowerId, escrowed.vaultCommitment, escrowed.recipientHash, escrowed.keyHash)).wait();
 const flower = await garden.flowerOf(ownerAddress, flowerId);
 assert.equal(flower.vaultCommitment, escrowed.vaultCommitment);
 assert.equal(await garden.isRevealable(ownerAddress, flowerId), false);
@@ -168,7 +177,7 @@ step("非指定钱包领取必须被拒绝");
 const wrongWallet = await get(`/claim?owner=${ownerAddress}&flower=${flowerId}&address=${witnessAddress}`);
 assert.equal(wrongWallet.status, 403);
 
-step("推进时间到封存窗口之后，由第三方逐朵见证花开");
+step("推进时间到封存窗口之后，由第三方一次交易封存全部到期花");
 if (OWNER_KEY) {
   const deadline = Number(await garden.deadlineOf(ownerAddress));
   const waitMs = deadline * 1000 - Date.now() + 3000;
@@ -176,24 +185,21 @@ if (OWNER_KEY) {
     console.log(`waiting ${Math.ceil(waitMs / 1000)}s for the inactivity window on chain...`);
     await new Promise(resolve => setTimeout(resolve, waitMs));
   }
-  for (const id of [0, 1]) {
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      try {
-        const tx = await gardenAsWitness.sealEternally(ownerAddress, id);
-        await tx.wait();
-        break;
-      } catch (error) {
-        console.log(`seal #${id} not ready yet (${attempt + 1}/10), retrying in 3s`);
-        if (attempt === 9) throw error;
-        await new Promise(resolve => setTimeout(resolve, 3000));
-      }
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      const tx = await gardenAsWitness.sealExpired(ownerAddress);
+      await tx.wait();
+      break;
+    } catch (error) {
+      console.log(`sealExpired not ready yet (${attempt + 1}/10), retrying in 3s`);
+      if (attempt === 9) throw error;
+      await new Promise(resolve => setTimeout(resolve, 3000));
     }
   }
 } else {
   await provider.send("evm_increaseTime", [91]);
   await provider.send("evm_mine", []);
-  await (await gardenAsWitness.sealEternally(ownerAddress, 0)).wait();
-  await (await gardenAsWitness.sealEternally(ownerAddress, 1)).wait();
+  await (await gardenAsWitness.sealExpired(ownerAddress)).wait();
 }
 assert.equal(await garden.isRevealable(ownerAddress, flowerId), true);
 assert.equal(Number((await garden.flowerOf(ownerAddress, 0)).state), 2);
