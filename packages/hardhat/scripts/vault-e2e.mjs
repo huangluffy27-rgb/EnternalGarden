@@ -1,11 +1,12 @@
 /**
- * End-to-end check for plan B (local Hardhat node + vault service).
+ * End-to-end check for plan B (local Hardhat node or Monad Testnet + vault service).
  *
  * Prereqs (run from the repository root):
- *   1. hardhat node            -> http://127.0.0.1:8545
- *   2. hardhat deploy --network default
- *   3. VAULT_CONTRACT / VAULT_RPC_URL pointed at the local deployment, then start the vault
- *   4. node packages/hardhat/scripts/vault-e2e.mjs
+ *   1. deploy the contract (local `hardhat deploy --network default`, or the testnet deployment)
+ *   2. VAULT_CONTRACT / VAULT_RPC_URL pointed at that deployment, then start the vault
+ *   3. node packages/hardhat/scripts/vault-e2e.mjs
+ *
+ * Remote networks: set E2E_RPC_URL, E2E_OWNER_KEY (funded deployer key), E2E_DEPLOYMENT and E2E_CHAIN_ID.
  */
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -20,16 +21,19 @@ import {
   keyHashOf,
   unwrapContentKey,
 } from "../../capsule/dist/index.js";
-import { Contract, JsonRpcProvider } from "ethers";
+import { Contract, JsonRpcProvider, Wallet, parseEther } from "ethers";
 
 const RPC_URL = process.env.E2E_RPC_URL ?? "http://127.0.0.1:8545";
 const VAULT_URL = process.env.E2E_VAULT_URL ?? "http://127.0.0.1:8790";
 const VAULT_DATA_DIR = process.env.E2E_VAULT_DATA_DIR ?? "";
+const OWNER_KEY = process.env.E2E_OWNER_KEY ?? "";
+const EXPECTED_CHAIN_ID = BigInt(process.env.E2E_CHAIN_ID ?? "31337");
 const ZERO_HASH = `0x${"00".repeat(32)}`;
 const SECRET = "端到端联调：这封信只该由指定钱包在封存后打开。";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const deploymentPath = path.join(here, "../../hardhat/deployments/default/EternalGarden.json");
+const deploymentPath =
+  process.env.E2E_DEPLOYMENT ?? path.join(here, "../deployments/default/EternalGarden.json");
 const deployment = JSON.parse(readFileSync(deploymentPath, "utf8"));
 
 const toHex = bytes =>
@@ -63,10 +67,22 @@ function step(name) {
 }
 
 const provider = new JsonRpcProvider(RPC_URL);
-const baseIndex = Number(process.env.E2E_ACCOUNT_BASE ?? 0);
-const owner = await provider.getSigner(baseIndex);
-const witness = await provider.getSigner(baseIndex + 1);
-const recipient = await provider.getSigner(baseIndex + 2);
+let owner;
+let witness;
+let recipient;
+if (OWNER_KEY) {
+  owner = new Wallet(OWNER_KEY, provider);
+  witness = Wallet.createRandom().connect(provider);
+  const funding = await owner.sendTransaction({ to: witness.address, value: parseEther("0.01") });
+  await funding.wait();
+  recipient = Wallet.createRandom();
+  console.log("remote mode: witness funded from owner; recipient is a fresh address");
+} else {
+  const baseIndex = Number(process.env.E2E_ACCOUNT_BASE ?? 0);
+  owner = await provider.getSigner(baseIndex);
+  witness = await provider.getSigner(baseIndex + 1);
+  recipient = await provider.getSigner(baseIndex + 2);
+}
 const ownerAddress = await owner.getAddress();
 const witnessAddress = await witness.getAddress();
 const recipientAddress = await recipient.getAddress();
@@ -80,9 +96,10 @@ console.log(`witness ${witnessAddress}`);
 console.log(`recipient ${recipientAddress}`);
 
 step("健康检查：本地链与托管库");
-assert.equal(await provider.getNetwork().then(network => network.chainId), 31337n, "local chain id");
+assert.equal(await provider.getNetwork().then(network => network.chainId), EXPECTED_CHAIN_ID, "chain id");
 const health = await get("/health");
 assert.equal(health.status, 200, "vault health");
+assert.equal(health.body.contract.toLowerCase(), deployment.address.toLowerCase(), "vault points at this contract");
 console.log("ok");
 
 step("接收人登记加密公钥");
@@ -134,9 +151,29 @@ const wrongWallet = await get(`/claim?owner=${ownerAddress}&address=${witnessAdd
 assert.equal(wrongWallet.status, 403);
 
 step("推进时间到封存窗口之后，由第三方见证花开");
-await provider.send("evm_increaseTime", [91]);
-await provider.send("evm_mine", []);
-await (await gardenAsWitness.sealEternally(ownerAddress)).wait();
+if (OWNER_KEY) {
+  const deadline = Number(await garden.deadlineOf(ownerAddress));
+  const waitMs = deadline * 1000 - Date.now() + 3000;
+  if (waitMs > 0) {
+    console.log(`waiting ${Math.ceil(waitMs / 1000)}s for the inactivity window on chain...`);
+    await new Promise(resolve => setTimeout(resolve, waitMs));
+  }
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      const tx = await gardenAsWitness.sealEternally(ownerAddress);
+      await tx.wait();
+      break;
+    } catch (error) {
+      console.log(`seal not ready yet (${attempt + 1}/10), retrying in 3s`);
+      if (attempt === 9) throw error;
+      await new Promise(resolve => setTimeout(resolve, 3000));
+    }
+  }
+} else {
+  await provider.send("evm_increaseTime", [91]);
+  await provider.send("evm_mine", []);
+  await (await gardenAsWitness.sealEternally(ownerAddress)).wait();
+}
 assert.equal(await garden.isRevealable(ownerAddress), true);
 
 step("指定钱包领取并本地解密");

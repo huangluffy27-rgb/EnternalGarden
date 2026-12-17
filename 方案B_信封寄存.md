@@ -183,10 +183,21 @@ GET  /status   ?owner=0x...  → { state: ESCROWED | DELIVERABLE | CLAIMED }
 | `yarn next:lint` / `hardhat:lint` | 0 error，0 warning |
 | 本地链端到端（`packages/hardhat/scripts/vault-e2e.mjs`） | 通过：加密 → 托管 → 种花 → 未到期拒领 → 非接收人拒领 → 第三方封存 → 领取 → 解密 → 篡改信封拒解 → 落盘无明文 |
 
+### Monad Testnet 部署与联调（2026-12-17）
+
+- 合约地址：`0x93b13ecb7073824a2db59028ac300092b39a1f11`
+- 部署交易：`0x5e1900203eea0b1d27f727758cf8a7e377a7cb69251e1c597cab12882769336f`（区块 `88897962`）
+- 部署账户：`0xa52fD1921aB87F3F5F400125BFfF43D65f185602`
+- 链上读取 `inactivityWindow()` = `90` 秒；运行时代码 3,089 字节，与本地构建一致
+- 源码验证：BlockVision Sourcify 端点验证通过
+- 前端 `packages/nextjs/contracts/deployedContracts.ts` 已由部署任务重新生成（仅保留 10143 条目，ABI 含 `setVault` / `vaultOf` / `isRevealable`）
+- 测试网端到端通过：owner `0xed56…c23d`、witness `0x4A6C…929F`、recipient `0xA340…71A7`；真实等待 90 秒窗口后由第三方地址封存，接收人领取并解出明文
+- 测试网限制与对策：远端链不支持 `evm_increaseTime`，脚本改为真实等待到期；远程模式通过 `E2E_OWNER_KEY` / `E2E_DEPLOYMENT` / `E2E_CHAIN_ID` 切换
+- 测试网 gas 提示：`eth_estimateGas` 给出的 maxFee 约 202 gwei，`plant` + `setVault` + 给 witness 转账，owner 至少需要约 0.05 MON
+
 ### 尚未完成
 
-- 合约 ABI 已变（新增 `setVault` / `vaultOf` / `isRevealable`），**必须重新部署**并重新生成 `deployedContracts.ts`；当前前端 ABI 为手写补齐，指向旧地址会在运行时报错。
-- 未做 Testnet 端到端联调（本地链已通过，测试网待部署后复跑）。
 - 未接入 WORM 存储，演示版使用本地目录；生产需换 S3 Object Lock 或 Arweave。
 - 未接入邮件/推送通知，接收人需主动打开 `/claim` 查询。
+- 前端未部署公网托管，本地 `yarn start` 时需设置 `NEXT_PUBLIC_VAULT_URL` 指向运行中的托管库。
 
