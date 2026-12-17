@@ -7,7 +7,7 @@ import { GenericContractsDeclaration } from "~~/utils/scaffold-eth/contract";
 const deployedContracts = {
   10143: {
     EternalGarden: {
-      address: "0x93b13ecb7073824a2db59028ac300092b39a1f11",
+      address: "0xbb0d7b0ae08daeba265050cd9b636f00152df938",
       abi: [
         {
           inputs: [
@@ -32,7 +32,12 @@ const deployedContracts = {
         },
         {
           inputs: [],
-          name: "GardenAlreadyExists",
+          name: "FlowerNotFound",
+          type: "error",
+        },
+        {
+          inputs: [],
+          name: "FlowerNotGrowing",
           type: "error",
         },
         {
@@ -83,6 +88,12 @@ const deployedContracts = {
             },
             {
               indexed: true,
+              internalType: "uint256",
+              name: "flowerId",
+              type: "uint256",
+            },
+            {
+              indexed: true,
               internalType: "address",
               name: "witness",
               type: "address",
@@ -105,6 +116,12 @@ const deployedContracts = {
               internalType: "address",
               name: "owner",
               type: "address",
+            },
+            {
+              indexed: true,
+              internalType: "uint256",
+              name: "flowerId",
+              type: "uint256",
             },
             {
               indexed: true,
@@ -163,6 +180,12 @@ const deployedContracts = {
               type: "address",
             },
             {
+              indexed: true,
+              internalType: "uint256",
+              name: "flowerId",
+              type: "uint256",
+            },
+            {
               indexed: false,
               internalType: "bytes32",
               name: "vaultCommitment",
@@ -184,6 +207,11 @@ const deployedContracts = {
               internalType: "address",
               name: "owner",
               type: "address",
+            },
+            {
+              internalType: "uint256",
+              name: "flowerId",
+              type: "uint256",
             },
           ],
           name: "canSeal",
@@ -223,8 +251,13 @@ const deployedContracts = {
               name: "owner",
               type: "address",
             },
+            {
+              internalType: "uint256",
+              name: "flowerId",
+              type: "uint256",
+            },
           ],
-          name: "gardenOf",
+          name: "flowerOf",
           outputs: [
             {
               components: [
@@ -245,7 +278,63 @@ const deployedContracts = {
                 },
                 {
                   internalType: "uint64",
-                  name: "lastHeartbeat",
+                  name: "sealedAt",
+                  type: "uint64",
+                },
+                {
+                  internalType: "enum EternalGarden.FlowerState",
+                  name: "state",
+                  type: "uint8",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "vaultCommitment",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "recipientHash",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "keyHash",
+                  type: "bytes32",
+                },
+              ],
+              internalType: "struct EternalGarden.Flower",
+              name: "",
+              type: "tuple",
+            },
+          ],
+          stateMutability: "view",
+          type: "function",
+        },
+        {
+          inputs: [
+            {
+              internalType: "address",
+              name: "owner",
+              type: "address",
+            },
+          ],
+          name: "flowersOf",
+          outputs: [
+            {
+              components: [
+                {
+                  internalType: "bytes32",
+                  name: "cipherHash",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "publicMetaHash",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "uint64",
+                  name: "plantedAt",
                   type: "uint64",
                 },
                 {
@@ -254,19 +343,89 @@ const deployedContracts = {
                   type: "uint64",
                 },
                 {
+                  internalType: "enum EternalGarden.FlowerState",
+                  name: "state",
+                  type: "uint8",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "vaultCommitment",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "recipientHash",
+                  type: "bytes32",
+                },
+                {
+                  internalType: "bytes32",
+                  name: "keyHash",
+                  type: "bytes32",
+                },
+              ],
+              internalType: "struct EternalGarden.Flower[]",
+              name: "",
+              type: "tuple[]",
+            },
+          ],
+          stateMutability: "view",
+          type: "function",
+        },
+        {
+          inputs: [
+            {
+              internalType: "address",
+              name: "owner",
+              type: "address",
+            },
+          ],
+          name: "gardenOf",
+          outputs: [
+            {
+              components: [
+                {
+                  internalType: "uint64",
+                  name: "lastHeartbeat",
+                  type: "uint64",
+                },
+                {
+                  internalType: "uint64",
+                  name: "plantedAt",
+                  type: "uint64",
+                },
+                {
                   internalType: "uint32",
                   name: "heartbeatCount",
                   type: "uint32",
                 },
                 {
-                  internalType: "enum EternalGarden.GardenState",
-                  name: "state",
-                  type: "uint8",
+                  internalType: "uint32",
+                  name: "flowerCount",
+                  type: "uint32",
                 },
               ],
               internalType: "struct EternalGarden.Garden",
               name: "",
               type: "tuple",
+            },
+          ],
+          stateMutability: "view",
+          type: "function",
+        },
+        {
+          inputs: [
+            {
+              internalType: "address",
+              name: "owner",
+              type: "address",
+            },
+          ],
+          name: "hasGrowing",
+          outputs: [
+            {
+              internalType: "bool",
+              name: "",
+              type: "bool",
             },
           ],
           stateMutability: "view",
@@ -299,6 +458,11 @@ const deployedContracts = {
               name: "owner",
               type: "address",
             },
+            {
+              internalType: "uint256",
+              name: "flowerId",
+              type: "uint256",
+            },
           ],
           name: "isRevealable",
           outputs: [
@@ -325,7 +489,13 @@ const deployedContracts = {
             },
           ],
           name: "plant",
-          outputs: [],
+          outputs: [
+            {
+              internalType: "uint256",
+              name: "flowerId",
+              type: "uint256",
+            },
+          ],
           stateMutability: "nonpayable",
           type: "function",
         },
@@ -336,6 +506,11 @@ const deployedContracts = {
               name: "owner",
               type: "address",
             },
+            {
+              internalType: "uint256",
+              name: "flowerId",
+              type: "uint256",
+            },
           ],
           name: "sealEternally",
           outputs: [],
@@ -344,6 +519,11 @@ const deployedContracts = {
         },
         {
           inputs: [
+            {
+              internalType: "uint256",
+              name: "flowerId",
+              type: "uint256",
+            },
             {
               internalType: "bytes32",
               name: "vaultCommitment",
@@ -365,45 +545,9 @@ const deployedContracts = {
           stateMutability: "nonpayable",
           type: "function",
         },
-        {
-          inputs: [
-            {
-              internalType: "address",
-              name: "owner",
-              type: "address",
-            },
-          ],
-          name: "vaultOf",
-          outputs: [
-            {
-              components: [
-                {
-                  internalType: "bytes32",
-                  name: "vaultCommitment",
-                  type: "bytes32",
-                },
-                {
-                  internalType: "bytes32",
-                  name: "recipientHash",
-                  type: "bytes32",
-                },
-                {
-                  internalType: "bytes32",
-                  name: "keyHash",
-                  type: "bytes32",
-                },
-              ],
-              internalType: "struct EternalGarden.Vault",
-              name: "",
-              type: "tuple",
-            },
-          ],
-          stateMutability: "view",
-          type: "function",
-        },
       ],
       inheritedFunctions: {},
-      deployedOnBlock: 88897962,
+      deployedOnBlock: 88972875,
     },
   },
 } as const;

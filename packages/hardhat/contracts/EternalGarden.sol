@@ -2,26 +2,28 @@
 pragma solidity ^0.8.28;
 
 /// @title Eternal Garden
-/// @notice Stores only encrypted-content commitments and an irreversible heartbeat state machine.
-/// @dev Plaintext, ciphertext and encryption keys must never be supplied to this contract.
+/// @notice Stores only encrypted-content commitments and irreversible flower states.
+/// @dev One owner may plant multiple flowers under a single shared heartbeat.
 contract EternalGarden {
-    enum GardenState {
+    enum FlowerState {
         NONE,
         GROWING,
         ETERNAL
     }
 
     struct Garden {
+        uint64 lastHeartbeat;
+        uint64 plantedAt;
+        uint32 heartbeatCount;
+        uint32 flowerCount;
+    }
+
+    struct Flower {
         bytes32 cipherHash;
         bytes32 publicMetaHash;
         uint64 plantedAt;
-        uint64 lastHeartbeat;
         uint64 sealedAt;
-        uint32 heartbeatCount;
-        GardenState state;
-    }
-
-    struct Vault {
+        FlowerState state;
         bytes32 vaultCommitment;
         bytes32 recipientHash;
         bytes32 keyHash;
@@ -31,51 +33,80 @@ contract EternalGarden {
     error InvalidOwner();
     error EmptyCipherHash();
     error EmptyVaultCommitment();
-    error GardenAlreadyExists();
-    error GardenNotGrowing();
     error GardenExpired(uint256 deadline);
     error GardenStillAlive(uint256 deadline);
+    error GardenNotGrowing();
+    error FlowerNotFound();
+    error FlowerNotGrowing();
 
-    event GardenPlanted(address indexed owner, bytes32 indexed cipherHash, bytes32 publicMetaHash, uint64 plantedAt);
+    event GardenPlanted(
+        address indexed owner,
+        uint256 indexed flowerId,
+        bytes32 indexed cipherHash,
+        bytes32 publicMetaHash,
+        uint64 plantedAt
+    );
     event Heartbeat(address indexed owner, uint32 count, uint64 timestamp);
-    event GardenEternallySealed(address indexed owner, address indexed witness, uint64 sealedAt);
-    event VaultRegistered(address indexed owner, bytes32 vaultCommitment, bytes32 recipientHash);
+    event GardenEternallySealed(
+        address indexed owner,
+        uint256 indexed flowerId,
+        address indexed witness,
+        uint64 sealedAt
+    );
+    event VaultRegistered(
+        address indexed owner,
+        uint256 indexed flowerId,
+        bytes32 vaultCommitment,
+        bytes32 recipientHash
+    );
 
     uint64 public immutable inactivityWindow;
 
     mapping(address owner => Garden garden) private gardens;
-    mapping(address owner => Vault vault) private vaults;
+    mapping(address owner => Flower[] flowers) private gardenFlowers;
 
     constructor(uint64 inactivityWindow_) {
         if (inactivityWindow_ == 0) revert InvalidInactivityWindow();
         inactivityWindow = inactivityWindow_;
     }
 
-    function plant(bytes32 cipherHash, bytes32 publicMetaHash) external {
+    function plant(bytes32 cipherHash, bytes32 publicMetaHash) external returns (uint256 flowerId) {
         if (cipherHash == bytes32(0)) revert EmptyCipherHash();
 
         Garden storage garden = gardens[msg.sender];
-        if (garden.state == GardenState.GROWING) revert GardenAlreadyExists();
+        if (garden.heartbeatCount > 0 && hasGrowing(msg.sender)) {
+            uint256 deadline = uint256(garden.lastHeartbeat) + inactivityWindow;
+            if (block.timestamp > deadline) revert GardenExpired(deadline);
+        }
 
         uint64 timestamp = uint64(block.timestamp);
-        gardens[msg.sender] = Garden({
-            cipherHash: cipherHash,
-            publicMetaHash: publicMetaHash,
-            plantedAt: timestamp,
-            lastHeartbeat: timestamp,
-            sealedAt: 0,
-            heartbeatCount: 1,
-            state: GardenState.GROWING
-        });
-        delete vaults[msg.sender];
+        Flower[] storage flowers = gardenFlowers[msg.sender];
+        flowers.push(
+            Flower({
+                cipherHash: cipherHash,
+                publicMetaHash: publicMetaHash,
+                plantedAt: timestamp,
+                sealedAt: 0,
+                state: FlowerState.GROWING,
+                vaultCommitment: bytes32(0),
+                recipientHash: bytes32(0),
+                keyHash: bytes32(0)
+            })
+        );
 
-        emit GardenPlanted(msg.sender, cipherHash, publicMetaHash, timestamp);
-        emit Heartbeat(msg.sender, 1, timestamp);
+        flowerId = flowers.length - 1;
+        if (garden.plantedAt == 0) garden.plantedAt = timestamp;
+        garden.flowerCount = uint32(flowers.length);
+        garden.lastHeartbeat = timestamp;
+        garden.heartbeatCount += 1;
+
+        emit GardenPlanted(msg.sender, flowerId, cipherHash, publicMetaHash, timestamp);
+        emit Heartbeat(msg.sender, garden.heartbeatCount, timestamp);
     }
 
     function heartbeat() external {
         Garden storage garden = gardens[msg.sender];
-        if (garden.state != GardenState.GROWING) revert GardenNotGrowing();
+        if (!hasGrowing(msg.sender)) revert GardenNotGrowing();
 
         uint256 deadline = uint256(garden.lastHeartbeat) + inactivityWindow;
         if (block.timestamp > deadline) revert GardenExpired(deadline);
@@ -87,63 +118,83 @@ contract EternalGarden {
         emit Heartbeat(msg.sender, garden.heartbeatCount, timestamp);
     }
 
-    function sealEternally(address owner) external {
+    function setVault(
+        uint256 flowerId,
+        bytes32 vaultCommitment,
+        bytes32 recipientHash,
+        bytes32 keyHash
+    ) external {
+        Flower storage flower = _flower(msg.sender, flowerId);
+        if (flower.state != FlowerState.GROWING) revert FlowerNotGrowing();
+        if (vaultCommitment == bytes32(0)) revert EmptyVaultCommitment();
+
+        flower.vaultCommitment = vaultCommitment;
+        flower.recipientHash = recipientHash;
+        flower.keyHash = keyHash;
+
+        emit VaultRegistered(msg.sender, flowerId, vaultCommitment, recipientHash);
+    }
+
+    function sealEternally(address owner, uint256 flowerId) external {
         if (owner == address(0)) revert InvalidOwner();
+        Flower storage flower = _flower(owner, flowerId);
+        if (flower.state != FlowerState.GROWING) revert FlowerNotGrowing();
 
-        Garden storage garden = gardens[owner];
-        if (garden.state != GardenState.GROWING) revert GardenNotGrowing();
-
-        uint256 deadline = uint256(garden.lastHeartbeat) + inactivityWindow;
+        uint256 deadline = uint256(gardens[owner].lastHeartbeat) + inactivityWindow;
         if (block.timestamp <= deadline) revert GardenStillAlive(deadline);
 
         uint64 timestamp = uint64(block.timestamp);
-        garden.sealedAt = timestamp;
-        garden.state = GardenState.ETERNAL;
+        flower.sealedAt = timestamp;
+        flower.state = FlowerState.ETERNAL;
 
-        emit GardenEternallySealed(owner, msg.sender, timestamp);
+        emit GardenEternallySealed(owner, flowerId, msg.sender, timestamp);
     }
 
     function gardenOf(address owner) external view returns (Garden memory) {
         return gardens[owner];
     }
 
-    /// @notice Registers the offchain escrow commitment for the caller's growing garden.
-    /// @dev The contract never receives the wrapped key or the recipient address.
-    function setVault(bytes32 vaultCommitment, bytes32 recipientHash, bytes32 keyHash) external {
-        Garden storage garden = gardens[msg.sender];
-        if (garden.state != GardenState.GROWING) revert GardenNotGrowing();
-        if (vaultCommitment == bytes32(0)) revert EmptyVaultCommitment();
-
-        vaults[msg.sender] = Vault({
-            vaultCommitment: vaultCommitment,
-            recipientHash: recipientHash,
-            keyHash: keyHash
-        });
-
-        emit VaultRegistered(msg.sender, vaultCommitment, recipientHash);
+    function flowerOf(address owner, uint256 flowerId) external view returns (Flower memory) {
+        if (flowerId >= gardenFlowers[owner].length) revert FlowerNotFound();
+        return gardenFlowers[owner][flowerId];
     }
 
-    function vaultOf(address owner) external view returns (Vault memory) {
-        return vaults[owner];
+    function flowersOf(address owner) external view returns (Flower[] memory) {
+        return gardenFlowers[owner];
     }
 
-    function deadlineOf(address owner) public view returns (uint256) {
+    function deadlineOf(address owner) external view returns (uint256) {
         Garden storage garden = gardens[owner];
-        if (garden.state == GardenState.NONE) return 0;
+        if (garden.heartbeatCount == 0) return 0;
         return uint256(garden.lastHeartbeat) + inactivityWindow;
     }
 
-    function canSeal(address owner) external view returns (bool) {
-        Garden storage garden = gardens[owner];
-        return
-            garden.state == GardenState.GROWING && block.timestamp > uint256(garden.lastHeartbeat) + inactivityWindow;
+    function hasGrowing(address owner) public view returns (bool) {
+        Flower[] storage flowers = gardenFlowers[owner];
+        for (uint256 index = 0; index < flowers.length; index += 1) {
+            if (flowers[index].state == FlowerState.GROWING) return true;
+        }
+        return false;
     }
 
-    /// @notice True once the garden is sealed or has expired, including after `sealEternally`.
-    function isRevealable(address owner) external view returns (bool) {
-        Garden storage garden = gardens[owner];
-        if (garden.state == GardenState.ETERNAL) return true;
+    function canSeal(address owner, uint256 flowerId) external view returns (bool) {
+        if (flowerId >= gardenFlowers[owner].length) return false;
+        if (gardenFlowers[owner][flowerId].state != FlowerState.GROWING) return false;
+        return block.timestamp > uint256(gardens[owner].lastHeartbeat) + inactivityWindow;
+    }
+
+    /// @notice True once the flower is sealed or has expired, including after `sealEternally`.
+    function isRevealable(address owner, uint256 flowerId) external view returns (bool) {
+        if (flowerId >= gardenFlowers[owner].length) return false;
+        Flower storage flower = gardenFlowers[owner][flowerId];
+        if (flower.state == FlowerState.ETERNAL) return true;
         return
-            garden.state == GardenState.GROWING && block.timestamp > uint256(garden.lastHeartbeat) + inactivityWindow;
+            flower.state == FlowerState.GROWING &&
+            block.timestamp > uint256(gardens[owner].lastHeartbeat) + inactivityWindow;
+    }
+
+    function _flower(address owner, uint256 flowerId) private view returns (Flower storage) {
+        if (flowerId >= gardenFlowers[owner].length) revert FlowerNotFound();
+        return gardenFlowers[owner][flowerId];
     }
 }

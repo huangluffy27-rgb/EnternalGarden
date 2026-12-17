@@ -203,3 +203,33 @@ GET  /status   ?owner=0x...  → { state: ESCROWED | DELIVERABLE | CLAIMED }
 - 未接入邮件/推送通知，接收人需主动打开 `/claim` 查询。
 - 前端未部署公网托管，本地 `yarn start` 时需设置 `NEXT_PUBLIC_VAULT_URL` 指向运行中的托管库。
 
+## 15. 一园多花改造（2026-12-17）
+
+### 变更内容
+
+原实现一个地址同一时刻只能有一朵 `GROWING` 的花，第二轮必须等第一朵封存后才能种。现改为**一个花园可同时种多朵花**，共享一次心跳窗口：
+
+- 合约 `Garden` 只保留 `lastHeartbeat / plantedAt / heartbeatCount / flowerCount`，花朵改存 `Flower[]`：每朵有独立 `cipherHash / publicMetaHash / plantedAt / sealedAt / state` 与独立的 `vaultCommitment / recipientHash / keyHash`；
+- `plant(cipherHash, publicMetaHash)` 追加一朵花并返回 `flowerId`（从 0 自增），种植本身计作一次心跳；
+- `heartbeat()` 仍是花园级：一次心跳续期所有未封存的花；
+- 到期后由任何人逐朵调用 `sealEternally(owner, flowerId)`；全部花封存后同一地址可继续种新一轮（旧花记录仍保留在 `flowersOf` 中）；
+- 新增 `flowerOf(owner, id)`、`flowersOf(owner)`、`hasGrowing(owner)`；`canSeal / isRevealable` 增加 `flowerId` 参数；`setVault` 增加 `flowerId` 参数；
+- 托管库存储改为 `escrow/<owner>/<flowerId>/`，接口统一带 `flower` 参数，链上校验改为 `isRevealable(owner, flowerId)`；
+- 前端 `/garden/[address]` 改为多花卡片列表（每朵独立封存按钮与领取链接），`/plant` 种完显示第几朵并可继续种，`/claim` 增加花编号输入，`/verify` 在多朵花中匹配胶囊哈希。
+
+### 新部署
+
+- 合约地址：`0xbb0d7b0ae08daeba265050cd9b636f00152df938`
+- 部署交易：`0x32d9b78963bd338f8d3f31cf29fd84e9d839f3ce1ce2a721f8c5af15fe3eb82a`
+- 链上读取 `inactivityWindow()` = `90` 秒；运行时代码 4,470 字节；BlockVision Sourcify 验证通过
+- 旧合约 `0x93b13ecb7073824a2db59028ac300092b39a1f11` 保留为历史版本
+
+### 验证结果
+
+| 检查 | 结果 |
+|---|---|
+| Hardhat 测试 | 22/22 通过（多朵并存、共享心跳、到期逐朵封存、封存后开新一轮、按花独立托管） |
+| `hardhat:check-types` / `next:check-types` / `next:lint` | 通过 |
+| 测试网端到端（一园两朵花：一朵托管、一朵普通） | 通过：两朵同时 `GROWING`；未到期拒领、非接收人拒领、第三方逐朵封存、第 0 朵领取解密成功、第 1 朵无托管返回 404、落盘无明文 |
+| 页面核对 | `/garden` 显示两朵花且均为「已永恒封存」、第 0 朵显示「已托管」；`/claim?owner=…&flower=0` 自动回填花编号 |
+

@@ -16,7 +16,7 @@ const POLL_MS = Number(process.env.VAULT_POLL_MS ?? 5000);
 const ESCROW_DIR = path.join(DATA_DIR, "escrow");
 const RECIPIENTS_FILE = path.join(DATA_DIR, "recipients.json");
 
-const CAN_SEAL_SELECTOR = toHex(keccak_256(new TextEncoder().encode("isRevealable(address)")).slice(0, 4));
+const REVEALABLE_SELECTOR = toHex(keccak_256(new TextEncoder().encode("isRevealable(address,uint256)")).slice(0, 4));
 
 function toHex(bytes) {
   let hex = "";
@@ -48,27 +48,36 @@ function isAddress(value) {
   return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value);
 }
 
+function normalizeFlowerId(value) {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed)) return parsed;
+  }
+  return null;
+}
+
 function hashAddress(address) {
   return `0x${keccakHex(fromHex(address))}`;
 }
 
-function escrowDir(owner) {
-  return path.join(ESCROW_DIR, owner.toLowerCase());
+function escrowDir(owner, flowerId) {
+  return path.join(ESCROW_DIR, owner.toLowerCase(), String(flowerId));
 }
 
-function metaPath(owner) {
-  return path.join(escrowDir(owner), "meta.json");
+function metaPath(owner, flowerId) {
+  return path.join(escrowDir(owner, flowerId), "meta.json");
 }
 
-async function readMeta(owner) {
-  const file = metaPath(owner);
+async function readMeta(owner, flowerId) {
+  const file = metaPath(owner, flowerId);
   if (!existsSync(file)) return null;
   return JSON.parse(await readFile(file, "utf8"));
 }
 
-async function writeMeta(owner, meta) {
-  await mkdir(escrowDir(owner), { recursive: true });
-  await writeFile(metaPath(owner), `${JSON.stringify(meta, null, 2)}\n`, "utf8");
+async function writeMeta(owner, flowerId, meta) {
+  await mkdir(escrowDir(owner, flowerId), { recursive: true });
+  await writeFile(metaPath(owner, flowerId), `${JSON.stringify(meta, null, 2)}\n`, "utf8");
 }
 
 async function readRecipients() {
@@ -83,9 +92,11 @@ async function saveRecipient(address, publicKey) {
   await writeFile(RECIPIENTS_FILE, `${JSON.stringify(recipients, null, 2)}\n`, "utf8");
 }
 
-/** Reads `isRevealable(owner)` from the chain. Returns null when the chain cannot be reached. */
-async function readRevealable(owner) {
-  const data = `0x${CAN_SEAL_SELECTOR}${owner.slice(2).toLowerCase().padStart(64, "0")}`;
+/** Reads `isRevealable(owner, flowerId)` from the chain. Returns null when the chain cannot be reached. */
+async function readRevealable(owner, flowerId) {
+  const ownerArg = owner.slice(2).toLowerCase().padStart(64, "0");
+  const flowerArg = flowerId.toString(16).padStart(64, "0");
+  const data = `0x${REVEALABLE_SELECTOR}${ownerArg}${flowerArg}`;
   try {
     const response = await fetch(RPC_URL, {
       method: "POST",
@@ -136,7 +147,9 @@ async function handleRegister(body) {
 
 async function handleEscrow(body) {
   const { owner, cipherHash, recipientHash, keyHash, vaultCommitment } = body;
+  const flowerId = normalizeFlowerId(body.flowerId);
   if (!isAddress(owner)) return [400, { error: "owner is invalid" }];
+  if (flowerId === null) return [400, { error: "flowerId is invalid" }];
   if (!isHash(cipherHash) || !isHash(recipientHash) || !isHash(keyHash) || !isHash(vaultCommitment)) {
     return [400, { error: "commitments must be 32-byte hex values" }];
   }
@@ -160,17 +173,18 @@ async function handleEscrow(body) {
   if (`0x${keccakHex(capsule)}` !== cipherHash.toLowerCase()) return [400, { error: "cipherHash mismatch" }];
   if (`0x${keccakHex(combined)}` !== vaultCommitment.toLowerCase()) return [400, { error: "vaultCommitment mismatch" }];
 
-  const directory = escrowDir(owner);
+  const directory = escrowDir(owner, flowerId);
   await mkdir(directory, { recursive: true });
   const capsuleFile = path.join(directory, "capsule.bin");
   if (existsSync(capsuleFile)) {
-    return [409, { error: "escrow is write-once and already exists for this owner" }];
+    return [409, { error: "escrow is write-once and already exists for this flower" }];
   }
 
   await writeFile(capsuleFile, Buffer.from(capsule), { flag: "wx" });
   await writeFile(path.join(directory, "wrapped_key.bin"), Buffer.from(wrappedKey), { flag: "wx" });
   const meta = {
     owner: owner.toLowerCase(),
+    flowerId,
     cipherHash: cipherHash.toLowerCase(),
     recipientHash: recipientHash.toLowerCase(),
     keyHash: keyHash.toLowerCase(),
@@ -178,38 +192,43 @@ async function handleEscrow(body) {
     createdAt: new Date().toISOString(),
     state: "ESCROWED",
   };
-  await writeMeta(owner, meta);
-  return [201, { owner: meta.owner, state: meta.state, vaultCommitment: meta.vaultCommitment }];
+  await writeMeta(owner, flowerId, meta);
+  return [201, { owner: meta.owner, flowerId, state: meta.state, vaultCommitment: meta.vaultCommitment }];
 }
 
-async function handleStatus(owner) {
+async function handleStatus(owner, flowerParam) {
+  const flowerId = normalizeFlowerId(flowerParam);
   if (!isAddress(owner)) return [400, { error: "owner is invalid" }];
-  const meta = await readMeta(owner);
-  if (!meta) return [404, { error: "no escrow for this owner" }];
-  return [200, { owner: meta.owner, state: meta.state, vaultCommitment: meta.vaultCommitment }];
+  if (flowerId === null) return [400, { error: "flowerId is invalid" }];
+  const meta = await readMeta(owner, flowerId);
+  if (!meta) return [404, { error: "no escrow for this flower" }];
+  return [200, { owner: meta.owner, flowerId, state: meta.state, vaultCommitment: meta.vaultCommitment }];
 }
 
-async function handleClaim(owner, address) {
+async function handleClaim(owner, flowerParam, address) {
+  const flowerId = normalizeFlowerId(flowerParam);
   if (!isAddress(owner) || !isAddress(address)) return [400, { error: "owner or address is invalid" }];
-  const meta = await readMeta(owner);
-  if (!meta) return [404, { error: "no escrow for this owner" }];
+  if (flowerId === null) return [400, { error: "flowerId is invalid" }];
+  const meta = await readMeta(owner, flowerId);
+  if (!meta) return [404, { error: "no escrow for this flower" }];
   if (hashAddress(address) !== meta.recipientHash) return [403, { error: "this wallet is not the designated recipient" }];
 
-  const revealable = await readRevealable(owner);
-  if (revealable === null) return [503, { error: "cannot confirm the garden state on chain" }];
-  if (!revealable) return [409, { error: "the garden is still growing; the escrow is not deliverable yet" }];
+  const revealable = await readRevealable(owner, flowerId);
+  if (revealable === null) return [503, { error: "cannot confirm the flower state on chain" }];
+  if (!revealable) return [409, { error: "the flower is still growing; the escrow is not deliverable yet" }];
 
   if (meta.state !== "DELIVERABLE") {
     meta.state = "DELIVERABLE";
-    await writeMeta(owner, meta);
+    await writeMeta(owner, flowerId, meta);
   }
 
-  const capsule = await readFile(path.join(escrowDir(owner), "capsule.bin"));
-  const wrappedKey = await readFile(path.join(escrowDir(owner), "wrapped_key.bin"));
+  const capsule = await readFile(path.join(escrowDir(owner, flowerId), "capsule.bin"));
+  const wrappedKey = await readFile(path.join(escrowDir(owner, flowerId), "wrapped_key.bin"));
   return [
     200,
     {
       owner: meta.owner,
+      flowerId,
       cipherHash: meta.cipherHash,
       keyHash: meta.keyHash,
       vaultCommitment: meta.vaultCommitment,
@@ -241,12 +260,13 @@ const server = createServer(async (request, response) => {
       return send(response, status, body);
     }
     if (request.method === "GET" && url.pathname === "/status") {
-      const [status, body] = await handleStatus(url.searchParams.get("owner") ?? "");
+      const [status, body] = await handleStatus(url.searchParams.get("owner") ?? "", url.searchParams.get("flower") ?? "");
       return send(response, status, body);
     }
     if (request.method === "GET" && url.pathname === "/claim") {
       const [status, body] = await handleClaim(
         url.searchParams.get("owner") ?? "",
+        url.searchParams.get("flower") ?? "",
         url.searchParams.get("address") ?? "",
       );
       return send(response, status, body);
@@ -268,18 +288,28 @@ const server = createServer(async (request, response) => {
   }
 });
 
+async function listEscrows() {
+  if (!existsSync(ESCROW_DIR)) return [];
+  const escrows = [];
+  for (const ownerEntry of await readdir(ESCROW_DIR, { withFileTypes: true })) {
+    if (!ownerEntry.isDirectory() || !isAddress(ownerEntry.name)) continue;
+    for (const flowerEntry of await readdir(path.join(ESCROW_DIR, ownerEntry.name), { withFileTypes: true })) {
+      if (!flowerEntry.isDirectory() || normalizeFlowerId(flowerEntry.name) === null) continue;
+      escrows.push({ owner: ownerEntry.name, flowerId: Number(flowerEntry.name) });
+    }
+  }
+  return escrows;
+}
+
 async function pollDeliverables() {
-  if (!existsSync(ESCROW_DIR)) return;
-  const owners = await readdir(ESCROW_DIR);
-  for (const owner of owners) {
-    if (!isAddress(owner)) continue;
-    const meta = await readMeta(owner);
+  for (const { owner, flowerId } of await listEscrows()) {
+    const meta = await readMeta(owner, flowerId);
     if (!meta || meta.state === "DELIVERABLE") continue;
-    const canSeal = await readRevealable(owner);
-    if (canSeal === true) {
+    const revealable = await readRevealable(owner, flowerId);
+    if (revealable === true) {
       meta.state = "DELIVERABLE";
-      await writeMeta(owner, meta);
-      console.log(`[vault] escrow deliverable: ${owner}`);
+      await writeMeta(owner, flowerId, meta);
+      console.log(`[vault] escrow deliverable: ${owner}#${flowerId}`);
     }
   }
 }
